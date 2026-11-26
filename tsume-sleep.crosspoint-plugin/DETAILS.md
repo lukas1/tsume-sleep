@@ -141,36 +141,56 @@ for the fast path.
 ## Testing in the simulator
 
 The simulator (`crosspoint-simulator`) builds the reader firmware natively
-with PlatformIO and SDL2; `tools/run_plugin.py` copies a plugin folder onto a
-virtual SD card, enables the plugin settings, and opens the plugin page in a
-browser.
+with PlatformIO and SDL2; `tools/run_plugin.py` copies the plugin folder onto
+a virtual SD card and enables the plugin settings. The firmware exposes its
+web server on `http://127.0.0.1:8080` once it has a network, so the plugin
+page is driven from a real browser (headless Chrome over CDP) — exactly the
+way a user would use it.
 
 ```sh
 # one-time host deps
 brew install sdl2
 python3 -m pip install platformio
 
-# build the native simulator (default X4 board)
+# add the simulator environments to crosspoint-reader/platformio.ini
+# (see crosspoint-simulator/sample-platformio-macos.ini), then build:
 cd crosspoint-reader
-pio run -e simulator
+pio run -e simulator               # X4, 480x800
+pio run -e simulator_x3            # X3, 528x792
+pio run -e simulator_x4_pro        # X4 Pro, 480x800
+pio run -e simulator_eego_a4       # EEGO A4, 552x768
 
-# run the plugin (temporary SD card; use --sd <path> to keep it between runs)
+# start the simulator with the plugin on a kept SD card and bring up the
+# web server via Home > File Transfer > Create Hotspot (scripted):
 python3 ../crosspoint-simulator/tools/run_plugin.py \
-  ../tsume-sleep/tsume-sleep.crosspoint-plugin --open
+  ../tsume-sleep/tsume-sleep.crosspoint-plugin --headless --sd /tmp/sim-sd \
+  --program .pio/build/simulator/program \
+  --script '0:WAIT:Entering activity: Home;400:DOWN;700:DOWN;1000:DOWN;1300:ENTER;\
+            400:WAIT:Entering activity: NetworkModeSelection;\
+            400:DOWN;700:DOWN;1000:ENTER;400:WAIT:Access Point started!'
+
+# in another terminal: generate a pack through the real plugin page
+node test/cdp-plugin.mjs http://127.0.0.1:8080 tsume-sleep /tmp/tsume-x4
 ```
 
-Other boards are selected with compile definitions, e.g.
+Input-script notes (cost me some runs): times after a `WAIT` all count from
+that WAIT's match, not from the previous step; and the EEGO A4 has no
+physical confirm key — `Return` is disabled there, so navigate Home/File
+Transfer with `TAP` touches (e.g. `TAP:276,570` then `TAP:276,310` on
+Create Hotspot at its 552x768 layout) instead of `ENTER`.
 
-```sh
-pio run -e simulator -D SIMULATOR_DEVICE_X3        # 528x792
-pio run -e simulator -D SIMULATOR_DEVICE_X4_PRO    # 480x800, touch
-pio run -e simulator -D SIMULATOR_DEVICE_EEGO_A4   # 552x768
-```
+`test/sim-test.sh` automates build + hotspot + generate + dimension check for
+one board. To verify the sleep screen itself, run the same SD card once more
+with `…;1200:SLEEP;2600:SHOT:/tmp/sleep.bmp;…` after the AP wait — the
+firmware logs `Loading: /sleep/tsume-sleep-NN.bmp … drawing to 0 x 0` (exact
+screen size, no scaling) and the screenshot shows a random puzzle page;
+rotate the image 180° to read the solution. `tsume-sleep-05`, `-16`, … were
+observed across runs, confirming the pack cycles.
 
-and then the same `run_plugin.py` command. To verify the sleep screen itself,
-power-cycle the simulator window (it boots into the sleep activity) after a
-pack has been generated — a random `tsume-sleep-NN.bmp` is shown, and the
-solution reads correctly when the window image is rotated 180°.
+Verified in the simulator: **X4** (480x800, plus the sleep screen), **X3**
+(528x792), **X4 Pro** (480x800), **EEGO A4** (552x768) — each reported its
+`/api/status` device name, auto-detected the right screen, and wrote a 20
+image pack of 1-bit BMPs at the native dimensions.
 
 Unit tests: `node test/test.js` (parsing, sampling, encoder, mapping).
 Visual check: `test/preview.html` (serve the repo, e.g.

@@ -98,5 +98,11 @@ The plugin registers two actions for the CrossPoint job queue
 - Serve the repo (`python3 -m http.server`), open `test/preview.html` for the
   exact pages the plugin writes, at every supported size, with and without
   the device flipped.
-- See `DETAILS.md` for the rendering and data pipeline, and how to test with
-  the simulator.
+- `test/cdp-plugin.mjs <base-url> <plugin> <out-prefix>` — drives the real
+  plugin page in headless Chrome over CDP: loads `/plugins`, screenshots it,
+  clicks **Generate pack**, waits for the status line. Used for the
+  simulator runs below.
+- `test/sim-test.sh <env> <program-dir> <device> <w,h>` — build + run the
+  simulator, generate a pack through the browser, verify every file's
+  dimensions. Run from the firmware repo.
+- See `DETAILS.md` for the rendering and data pipeline.
