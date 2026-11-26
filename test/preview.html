@@ -1,0 +1,84 @@
+<!doctype html>
+<!-- Local preview: renders sample tsume pages exactly as the plugin writes them.
+     Serve from the repo root, e.g.:
+       python3 -m http.server 8123
+     then open http://127.0.0.1:8123/test/preview.html
+     (or headless: see test/preview.sh) -->
+<html><head><meta charset="utf-8"><title>tsume-sleep preview</title>
+<style>
+  body { margin: 0; background: #888; font-family: sans-serif; padding: 12px; }
+  .row { display: flex; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
+  .cell { background: #fff; }
+  .cell canvas { display: block; }
+  .label { color: #fff; font-size: 13px; margin: 4px 0 0 2px; }
+  h3 { color: #fff; margin: 0 0 8px 2px; font-size: 15px; }
+</style></head>
+<body>
+<h2 style="color:#fff">tsume-sleep preview</h2>
+<div id="out"></div>
+<script src="../tsume-sleep.crosspoint-plugin/plugin.js"></script>
+<script>
+  const T = window.TsumeSleep;
+  const out = document.getElementById('out');
+  const results = [];
+
+  // Deterministic sample: first valid line of each bundled data file.
+  async function firstLine(url) {
+    const r = await fetch(url);
+    const text = await r.text();
+    for (const l of text.split('\n')) {
+      if (l.trim() && T.parseLine(l)) return l;
+    }
+    throw new Error('no data in ' + url);
+  }
+
+  async function main() {
+    const files = { 3: 'mate3.solutions', 5: 'mate5.solutions', 9: 'mate9.solutions', 11: 'mate11.solutions' };
+    const sizes = { '480x800': [480, 800], '528x792': [528, 792], '552x768': [552, 768] };
+    const problems = {};
+    for (const n of Object.keys(files)) {
+      problems[n] = T.parseLine(await firstLine('../tsume-sleep.crosspoint-plugin/data/' + files[n]));
+    }
+    for (const [key, [W, H]] of Object.entries(sizes)) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = '<h3>' + key + '</h3>';
+      for (const n of Object.keys(files)) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        // normal
+        const c1 = document.createElement('canvas');
+        T.renderToCanvas(c1, W, H, problems[n], {});
+        T.thresholdCanvas(c1.getContext('2d'), W, H);
+        cell.appendChild(c1);
+        // flipped (device upside down)
+        const c2 = document.createElement('canvas');
+        c2.width = W; c2.height = H;
+        const ctx2 = c2.getContext('2d');
+        ctx2.translate(W, H); ctx2.rotate(Math.PI);
+        ctx2.drawImage(c1, 0, 0);
+        cell.appendChild(c2);
+        const lab = document.createElement('div');
+        lab.className = 'label';
+        lab.textContent = 'mate in ' + n + ' — left: as shown, right: device flipped';
+        cell.appendChild(lab);
+        row.appendChild(cell);
+        results.push({ size: key, mateIn: n, canvas: c1 });
+      }
+      out.appendChild(row);
+    }
+    // Signal completion for the headless runner.
+    const done = document.createElement('div');
+    done.id = 'done';
+    done.textContent = 'rendered ' + results.length + ' pages';
+    out.appendChild(done);
+    window.PREVIEW_RESULTS = results;
+  }
+  main().catch((e) => {
+    const d = document.createElement('div');
+    d.id = 'done';
+    d.textContent = 'ERROR: ' + e.message;
+    out.appendChild(d);
+  });
+</script>
+</body></html>

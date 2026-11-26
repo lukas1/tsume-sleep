@@ -1,0 +1,1079 @@
+// tsume-sleep: tsumeshogi puzzles as sleep screen images.
+//
+// Browser-side plugin for the CrossPoint web UI. It picks random problems from
+// ".solutions" files (tsume-generator output: "initial SFEN";"SFEN after
+// mate";"PSN solution") and renders them as 1-bit board images with the
+// solution printed upside down at the bottom, readable only when the device
+// is flipped. The images are written to /sleep/, which the reader cycles
+// through as the Custom sleep screen.
+
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------------------
+  // Constants
+  // ---------------------------------------------------------------------------
+
+  const PACK_PREFIX = 'tsume-sleep-';
+  const PACK_RE = /^tsume-sleep-\d{2}\.bmp$/;
+  const SLEEP_DIR = '/sleep';
+  const MIN_PACK = 1;
+  const MAX_PACK = 100;
+
+  // Mate lengths the UI offers, in display order. Data files for other odd
+  // lengths (mate5…mate13) are picked up for "Mix" when present.
+  const TYPES = [3, 5, 9, 11, 'mix'];
+  const TYPE_LABEL = { 3: '3-move', 5: '5-move', 9: '9-move', 11: '11-move', mix: 'Mix' };
+
+  // Portrait screen sizes of the supported e-paper panels, by key.
+  const SCREENS = {
+    '480x800': { w: 480, h: 800, hint: 'X4, X4 Pro, X4 Classic, Sticky, Paper Mono, Metalio E-Ink 4, Picco' },
+    '528x792': { w: 528, h: 792, hint: 'X3' },
+    '552x768': { w: 552, h: 768, hint: 'EEGO A4' },
+    '684x1216': { w: 684, h: 1216, hint: 'Metalio E-Ink 4 Plus' }
+  };
+  const DEFAULT_SCREEN = '480x800';
+
+  function screenForDevice(device) {
+    const d = String(device || '').toLowerCase();
+    if (d.indexOf('x3') !== -1) return '528x792';
+    if (d.indexOf('eego') !== -1 || d.indexOf('a4') !== -1) return '552x768';
+    if (d.indexOf('metalio') !== -1 && d.indexOf('plus') !== -1) return '684x1216';
+    return DEFAULT_SCREEN;
+  }
+
+  function screenSize(screenKey) {
+    const s = SCREENS[screenKey] || SCREENS[DEFAULT_SCREEN];
+    return { w: s.w, h: s.h };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shogi: SFEN, hands, PSN solution moves
+  // ---------------------------------------------------------------------------
+
+  // Piece kanji, as on a real set. Uppercase SFEN chars are sente, lowercase
+  // gote; "+" prefixes mark promotion.
+  const KANJI = {
+    K: '玉', R: '飛', B: '角', G: '金', S: '銀', N: '桂', L: '香', P: '歩',
+    '+R': '龍', '+B': '馬', '+S': '全', '+N': '圭', '+L': '杏', '+P': 'と'
+  };
+
+  function isSentePiece(piece) {
+    return piece !== piece.toLowerCase();
+  }
+
+  function pieceKanji(piece) {
+    return KANJI[piece.toUpperCase()] || '?';
+  }
+
+  // "4k1R4/9/1l1l1Gp2/..." -> {board: 9x9 of piece chars, turn, senteHand, goteHand}
+  function parseSfen(sfen) {
+    const parts = String(sfen).trim().split(/\s+/);
+    const rows = parts[0].split('/');
+    if (parts.length < 3 || rows.length !== 9) throw new Error('not an SFEN: ' + sfen);
+    const board = [];
+    for (let y = 0; y < 9; y++) {
+      const row = [];
+      let x = 0;
+      let i = 0;
+      while (i < rows[y].length) {
+        const c = rows[y][i];
+        if (c >= '1' && c <= '9') {
+          x += Number(c);
+          i++;
+          continue;
+        }
+        if (x >= 9) throw new Error('SFEN row overflows: ' + rows[y]);
+        let piece = c;
+        if (c === '+') {
+          if (i + 1 >= rows[y].length) throw new Error('dangling + in SFEN');
+          piece = c + rows[y][i + 1];
+          i++;
+        }
+        if (!(piece.toUpperCase() in KANJI)) throw new Error('unknown piece in SFEN: ' + piece);
+        row[x] = piece;
+        x++;
+        i++;
+      }
+      if (x !== 9) throw new Error('SFEN row has ' + x + ' squares: ' + rows[y]);
+      board.push(row);
+    }
+    const [senteHand, goteHand] = parseHand(parts[2]);
+    return { board: board, turn: parts[1], senteHand: senteHand, goteHand: goteHand };
+  }
+
+  // Hand part of an SFEN ("2GS3Pnp", "-"): number applies to the following
+  // piece. Returns [sente text, gote text] in display order "と3 歩".
+  function parseHand(handPart) {
+    let sente = '';
+    let gote = '';
+    if (handPart && handPart !== '-') {
+      let count = 0;
+      for (const ch of handPart) {
+        if (ch >= '0' && ch <= '9') {
+          count = count * 10 + Number(ch);
+          continue;
+        }
+        const kanji = KANJI[ch.toUpperCase()] || '?';
+        const display = count > 1 ? kanji + String(count) : kanji;
+        if (ch === ch.toUpperCase()) sente += display + ' ';
+        else gote += display + ' ';
+        count = 0;
+      }
+    }
+    return [sente.trim() || 'なし', gote.trim() || 'なし'];
+  }
+
+  // PSN move token: optional promotion "+", one of the 16 piece letters,
+  // action (- move, * drop, x capture), destination "5b". Moves and captures
+  // may end in "+" (promoting); drops never do.
+  const MOVE_RE_FULL = /^\+?[KRGBSNLPkrgbsnlp](?:[-x][1-9][a-i]\+?|\*[1-9][a-i])$/;
+
+  function parseMoves(movesStr) {
+    const tokens = String(movesStr).trim().split(/\s+/).filter(function (t) { return t.length > 0; });
+    if (tokens.length === 0) throw new Error('no moves');
+    for (const t of tokens) {
+      if (!MOVE_RE_FULL.test(t)) throw new Error('bad PSN move: ' + t);
+    }
+    return tokens;
+  }
+
+  // One data line: "initial SFEN";"SFEN after mate";"PSN moves".
+  // Returns {sfen, board, senteHand, goteHand, moves, mateIn} or null.
+  function parseLine(line) {
+    const l = String(line).trim().replace(/\r$/, '');
+    if (!l) return null;
+    if (l.charAt(0) !== '"' || l.charAt(l.length - 1) !== '"') return null;
+    const parts = l.split('";"').map(function (s) { return s.replace(/^"|"$/g, ''); });
+    if (parts.length !== 3) return null;
+    let sfen;
+    let moves;
+    try {
+      sfen = parseSfen(parts[0]);
+      moves = parseMoves(parts[2]);
+    } catch (e) {
+      return null;
+    }
+    return {
+      sfen: parts[0],
+      board: sfen.board,
+      senteHand: sfen.senteHand,
+      goteHand: sfen.goteHand,
+      moves: moves.join(' '),
+      mateIn: moves.length
+    };
+  }
+
+  // Data file name -> mate length in plies (sente-mate7.solutions -> 7).
+  function inferMateLength(fileName) {
+    const m = String(fileName).match(/mate\s?(\d{1,2})/i);
+    if (!m) return null;
+    const n = Number(m[1]);
+    return n >= 3 && n <= 13 && n % 2 === 1 ? n : null;
+  }
+
+  function packFileName(i) {
+    return PACK_PREFIX + String(i + 1).padStart(2, '0') + '.bmp';
+  }
+
+  function clampPackSize(n) {
+    n = Math.floor(Number(n) || MIN_PACK);
+    return Math.max(MIN_PACK, Math.min(MAX_PACK, n));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Random sampling: reservoir sample streamed over the whole data file, so a
+  // 100 MB file is read once end-to-end without holding it in memory.
+  // ---------------------------------------------------------------------------
+
+  function makeReservoir(count) {
+    const res = [];
+    let total = 0;
+    return {
+      add(item) {
+        total++;
+        if (res.length < count) {
+          res.push(item);
+        } else {
+          const j = (Math.random() * total) | 0;
+          if (j < count) res[j] = item;
+        }
+      },
+      get total() { return total; },
+      items: res
+    };
+  }
+
+  async function sampleProblems(url, count, onProgress) {
+    count = clampPackSize(count);
+    const r = await fetch(url, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' reading ' + url);
+    const reader = r.body.getReader();
+    const dec = new TextDecoder('utf-8');
+    const res = makeReservoir(count);
+    let buf = '';
+    let received = 0;
+    const totalBytes = Number(r.headers.get('content-length') || 0);
+    const feed = (text) => {
+      buf += text;
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        const problem = parseLine(line);
+        if (problem) res.add(problem);
+      }
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      feed(dec.decode(value, { stream: true }));
+      if (onProgress) onProgress({ received: received, totalBytes: totalBytes, problems: res.total });
+    }
+    feed(dec.decode());
+    if (res.items.length === 0) throw new Error('no valid problems found in data file');
+    return res.items;
+  }
+
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = (Math.random() * (i + 1)) | 0;
+      const t = arr[i];
+      arr[i] = arr[j];
+      arr[j] = t;
+    }
+    return arr;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering: 1-bit newspaper-style puzzle page, portrait
+  // ---------------------------------------------------------------------------
+
+  const SERIF = 'Georgia, "Times New Roman", serif';
+  // CJK must come from a font with shogi kanji; every major desktop OS ships one.
+  const CJK = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Source Han Serif JP", "MS Mincho", serif';
+  const MARGIN = 20;
+
+  function rule(ctx, x0, x1, y, w) {
+    ctx.fillRect(x0, y, x1 - x0, w);
+  }
+
+  // Shogi tile: flat top, sides, then two edges meeting in a downward point.
+  // Gote pieces are drawn rotated 180°, as on a printed set.
+  function tilePoints(x, y, c, pad) {
+    return [
+      [x + pad, y + pad],
+      [x + c - pad, y + pad],
+      [x + c - pad, y + c - pad * 2.2],
+      [x + c / 2, y + c - pad * 0.55],
+      [x + pad, y + c - pad * 2.2]
+    ];
+  }
+
+  function traceTile(ctx, pts) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+  }
+
+  function drawMiniTile(ctx, x, y, size, sente) {
+    const pad = size * 0.16;
+    const pts = tilePoints(x, y, size, pad);
+    ctx.save();
+    if (!sente) {
+      ctx.translate(x + size / 2, y + size / 2);
+      ctx.rotate(Math.PI);
+      ctx.translate(-(x + size / 2), -(y + size / 2));
+    }
+    traceTile(ctx, pts);
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = Math.max(1, size * 0.09);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawTile(ctx, x, y, c, piece) {
+    const pad = c * 0.09;
+    const pts = tilePoints(x, y, c, pad);
+    ctx.save();
+    if (!isSentePiece(piece)) {
+      ctx.translate(x + c / 2, y + c / 2);
+      ctx.rotate(Math.PI);
+      ctx.translate(-(x + c / 2), -(y + c / 2));
+    }
+    // White halo first: knocks out the grid lines under the tile.
+    ctx.lineJoin = 'miter';
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = Math.max(4, c * 0.12);
+    traceTile(ctx, pts);
+    ctx.fill();
+    ctx.stroke();
+    // Tile outline.
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = Math.max(1.5, c * 0.045);
+    traceTile(ctx, pts);
+    ctx.fill();
+    ctx.stroke();
+    // Kanji.
+    ctx.fillStyle = '#000';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = Math.floor(c * 0.52) + 'px ' + CJK;
+    ctx.fillText(pieceKanji(piece), x + c / 2, y + c / 2 + c * 0.02);
+    ctx.restore();
+  }
+
+  function drawHandLine(ctx, x0, x1, baseline, text, side, s) {
+    const size = Math.max(11, Math.round(15 * s));
+    const label = '持駒: ' + text;
+    ctx.font = size + 'px ' + CJK;
+    ctx.textBaseline = 'alphabetic';
+    const icon = Math.round(size * 1.4);
+    const gap = Math.round(4 * s);
+    if (side === 'gote') {
+      drawMiniTile(ctx, x0, baseline - size * 0.92, icon, false);
+      ctx.textAlign = 'left';
+      ctx.fillText(label, x0 + icon + gap, baseline);
+    } else {
+      const w = ctx.measureText(label).width;
+      ctx.textAlign = 'left';
+      ctx.fillText(label, x1 - icon - gap - w, baseline);
+      drawMiniTile(ctx, x1 - icon, baseline - size * 0.92, icon, true);
+    }
+  }
+
+  function fitFont(ctx, text, font, maxSize, minSize, maxWidth) {
+    let size = maxSize;
+    while (size > minSize) {
+      ctx.font = size + 'px ' + font;
+      if (ctx.measureText(text).width <= maxWidth) break;
+      size--;
+    }
+    ctx.font = size + 'px ' + font;
+    return size;
+  }
+
+  // Solution text, rotated 180°: on the e-paper it looks upside down and runs
+  // right to left; flipping the device over makes it read normally.
+  function drawSolution(ctx, x0, x1, W, top, bottom, moves, s) {
+    const tokens = moves.split(' ');
+    const availW = x1 - x0 - Math.round(8 * s);
+    const maxSize = Math.max(12, Math.round(19 * s));
+    const minSize = Math.max(9, Math.round(10 * s));
+    let lines;
+    const full = 'Solution: ' + moves;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fullSize = fitFont(ctx, full, SERIF, maxSize, minSize, availW);
+    if (fullSize >= Math.round(16 * s)) {
+      lines = [{ text: full, size: fullSize }];
+    } else {
+      // Two lines: the prefix stays with the first half.
+      const mid = Math.ceil(tokens.length / 2);
+      const parts = ['Solution: ' + tokens.slice(0, mid).join(' '), tokens.slice(mid).join(' ')];
+      lines = parts.map(function (t) {
+        return { text: t, size: fitFont(ctx, t, SERIF, maxSize, minSize, availW) };
+      });
+    }
+    const midY = (top + bottom) / 2;
+    ctx.save();
+    ctx.translate(W / 2, midY);
+    ctx.rotate(Math.PI);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (lines.length === 1) {
+      ctx.font = lines[0].size + 'px ' + SERIF;
+      ctx.fillText(lines[0].text, 0, 0);
+    } else {
+      for (let i = 0; i < 2; i++) {
+        ctx.font = lines[i].size + 'px ' + SERIF;
+        ctx.fillText(lines[i].text, 0, i === 0 ? -Math.round(7 * s) : Math.round(7 * s));
+      }
+    }
+    ctx.restore();
+  }
+
+  // Renders one puzzle page onto ctx (white background, black ink only).
+  function renderPuzzle(ctx, W, H, problem, opts) {
+    opts = opts || {};
+    const showSolution = opts.showSolution !== false;
+    const showCoords = opts.showCoords !== false;
+    const showHand = opts.showHand !== false;
+    const s = W / 480; // type scale relative to the reference 480 px width
+    const M = Math.round(MARGIN * s);
+
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#000';
+    ctx.textBaseline = 'alphabetic';
+
+    // Masthead: double rule, title, double rule — newspaper style.
+    let y = Math.round(14 * s);
+    rule(ctx, M, W - M, y, Math.max(2, Math.round(3 * s)));
+    y += Math.round(5 * s);
+    rule(ctx, M, W - M, y, 1);
+    y += Math.round(28 * s);
+    ctx.font = 'bold ' + Math.round(27 * s) + 'px ' + SERIF;
+    ctx.textAlign = 'center';
+    ctx.letterSpacing = String(Math.round(3 * s)) + 'px';
+    ctx.fillText('TSUME SHOGI', W / 2, y);
+    ctx.letterSpacing = '0px';
+    y += Math.round(8 * s);
+    rule(ctx, M, W - M, y, 1);
+    y += Math.round(3 * s);
+    rule(ctx, M, W - M, y, Math.max(2, Math.round(3 * s)));
+    y += Math.round(24 * s);
+
+    // Gote hand, above the board.
+    if (showHand) {
+      drawHandLine(ctx, M, W - M, y, problem.goteHand, 'gote', s);
+      y += Math.round(20 * s);
+    }
+
+    // Board: 9x9 grid, standard orientation (gote on top); coordinates like a
+    // printed problem: files 9..1 across the top, ranks i..a down the right.
+    const coord = showCoords ? Math.round(14 * s) : 0;
+    const cell = Math.floor((W - 2 * M - coord) / 9);
+    const boardPx = cell * 9;
+    const bx = M + Math.floor((W - 2 * M - coord - boardPx) / 2);
+    const by = y;
+    if (showCoords) {
+      ctx.font = Math.max(10, Math.round(12 * s)) + 'px ' + SERIF;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      for (let k = 0; k < 9; k++) {
+        ctx.fillText(String(9 - k), bx + k * cell + cell / 2, by - Math.round(4 * s));
+        ctx.fillText(String.fromCharCode(105 - k), bx + boardPx + Math.round(9 * s), by + k * cell + cell / 2 + Math.round(4 * s));
+      }
+    }
+    for (let k = 0; k <= 9; k++) {
+      ctx.fillRect(bx + k * cell, by, 1, boardPx + 1);
+      ctx.fillRect(bx, by + k * cell, boardPx + 1, 1);
+    }
+    for (let yy = 0; yy < 9; yy++) {
+      for (let xx = 0; xx < 9; xx++) {
+        const piece = problem.board[yy][xx];
+        if (piece) drawTile(ctx, bx + xx * cell, by + yy * cell, cell, piece);
+      }
+    }
+    y = by + boardPx;
+
+    // Sente hand, below the board.
+    if (showHand) {
+      y += Math.round(8 * s);
+      drawHandLine(ctx, M, W - M, y, problem.senteHand, 'sente', s);
+      y += Math.round(18 * s);
+    }
+
+    // Footer: task line, then the upside-down solution between two rules.
+    const rule1 = H - Math.round(56 * s);
+    const rule2 = H - Math.round(16 * s);
+    const captionSize = Math.round(25 * s);
+    ctx.font = 'bold ' + captionSize + 'px ' + SERIF;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    const captionBase = Math.min(rule1 - Math.round(12 * s), Math.round((y + rule1) / 2 + captionSize / 2));
+    ctx.fillText('Sente to play and mate in ' + problem.mateIn, W / 2, captionBase);
+    rule(ctx, M, W - M, rule1, 1);
+    if (showSolution) drawSolution(ctx, M, W - M, W, rule1, rule2, problem.moves, s);
+    rule(ctx, M, W - M, rule2, Math.max(2, Math.round(3 * s)));
+  }
+
+  function renderToCanvas(canvas, W, H, problem, opts) {
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+    renderPuzzle(ctx, W, H, problem, opts);
+    return ctx;
+  }
+
+  // Threshold the canvas to pure black/white so the preview matches the
+  // 1-bit image the device will show.
+  function thresholdCanvas(ctx, W, H, threshold) {
+    threshold = threshold === undefined ? 150 : threshold;
+    const img = ctx.getImageData(0, 0, W, H);
+    const d = img.data;
+    for (let o = 0; o < d.length; o += 4) {
+      const v = ((77 * d[o] + 150 * d[o + 1] + 29 * d[o + 2]) >> 8) >= threshold ? 255 : 0;
+      d[o] = d[o + 1] = d[o + 2] = v;
+      d[o + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return ctx;
+  }
+
+  // 1-bit BMP, bottom-up rows, 2-colour palette (0 = black, 1 = white) — the
+  // firmware's "native palette" fast path for the sleep screen.
+  function encodeMonoBmp(rgba, width, height, threshold) {
+    threshold = threshold === undefined ? 150 : threshold;
+    const rowBytes = ((width + 31) >> 5) * 4;
+    const dataOffset = 14 + 40 + 8;
+    const size = dataOffset + rowBytes * height;
+    const buf = new Uint8Array(size);
+    const dv = new DataView(buf.buffer);
+    buf[0] = 0x42; buf[1] = 0x4d; // "BM"
+    dv.setUint32(2, size, true);
+    dv.setUint32(10, dataOffset, true);
+    dv.setUint32(14, 40, true);
+    dv.setInt32(18, width, true);
+    dv.setInt32(22, height, true); // positive: bottom-up rows
+    dv.setUint16(26, 1, true);
+    dv.setUint16(28, 1, true); // bpp
+    dv.setUint32(30, 0, true); // BI_RGB
+    dv.setUint32(34, rowBytes * height, true);
+    dv.setInt32(38, 2835, true);
+    dv.setInt32(42, 2835, true);
+    dv.setUint32(46, 2, true);
+    dv.setUint32(50, 2, true);
+    // palette: 0 = black, 1 = white (B, G, R, reserved)
+    buf.set([0, 0, 0, 0, 255, 255, 255, 0], 54);
+    for (let y = 0; y < height; y++) {
+      const row = dataOffset + (height - 1 - y) * rowBytes;
+      for (let x = 0; x < width; x++) {
+        const o = (y * width + x) * 4;
+        const lum = (77 * rgba[o] + 150 * rgba[o + 1] + 29 * rgba[o + 2]) >> 8;
+        if (lum >= threshold) buf[row + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+    return buf;
+  }
+
+  function bytesToBase64(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(s);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Exports for node (tests) and the browser (preview page)
+  // ---------------------------------------------------------------------------
+
+  const core = {
+    PACK_PREFIX: PACK_PREFIX,
+    PACK_RE: PACK_RE,
+    SLEEP_DIR: SLEEP_DIR,
+    MIN_PACK: MIN_PACK,
+    MAX_PACK: MAX_PACK,
+    TYPES: TYPES,
+    TYPE_LABEL: TYPE_LABEL,
+    SCREENS: SCREENS,
+    DEFAULT_SCREEN: DEFAULT_SCREEN,
+    KANJI: KANJI,
+    screenForDevice: screenForDevice,
+    screenSize: screenSize,
+    parseSfen: parseSfen,
+    parseHand: parseHand,
+    parseMoves: parseMoves,
+    parseLine: parseLine,
+    inferMateLength: inferMateLength,
+    packFileName: packFileName,
+    clampPackSize: clampPackSize,
+    makeReservoir: makeReservoir,
+    sampleProblems: sampleProblems,
+    shuffle: shuffle,
+    SERIF: SERIF,
+    CJK: CJK,
+    renderPuzzle: renderPuzzle,
+    renderToCanvas: renderToCanvas,
+    thresholdCanvas: thresholdCanvas,
+    encodeMonoBmp: encodeMonoBmp,
+    bytesToBase64: bytesToBase64
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = core;
+  if (typeof window !== 'undefined') window.TsumeSleep = core;
+
+  // ---------------------------------------------------------------------------
+  // CrossPoint plugin UI (browser only)
+  // ---------------------------------------------------------------------------
+
+  if (typeof CrossPoint === 'undefined' || !CrossPoint.registerPlugin) return;
+
+  CrossPoint.registerPlugin(function (container, api) {
+    const state = {
+      device: null,
+      busy: false,
+      config: {
+        type: 'mix',
+        packSize: 20,
+        screen: 'auto',
+        showSolution: true,
+        showCoords: true,
+        showHand: true,
+        dataFiles: {}
+      },
+      // length -> [{name, size}]
+      dataFiles: {},
+      sleepBmp: false
+    };
+
+    // --- tiny DOM helpers ----------------------------------------------------
+    function el(tag, attrs, children) {
+      const node = document.createElement(tag);
+      if (attrs) {
+        for (const k in attrs) {
+          if (k === 'text') node.textContent = attrs[k];
+          else if (k === 'style') node.setAttribute('style', attrs[k]);
+          else if (k === 'class') node.className = attrs[k];
+          else node.setAttribute(k, attrs[k]);
+        }
+      }
+      if (children) {
+        for (const c of [].concat(children)) {
+          if (c == null) continue;
+          node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+        }
+      }
+      return node;
+    }
+    const statusLine = el('p', { style: 'min-height:1.4em' });
+    const err = (msg) => { statusLine.textContent = String(msg); statusLine.style.color = '#a00'; };
+    const ok = (msg) => { statusLine.textContent = String(msg); statusLine.style.color = '#175'; };
+    const busyMsg = (msg) => { statusLine.textContent = String(msg); statusLine.style.color = ''; };
+    function button(label, onClick, style) {
+      const b = el('button', { type: 'button', text: label }, null);
+      if (style) b.setAttribute('style', style);
+      b.addEventListener('click', onClick);
+      return b;
+    }
+
+    // --- device / file endpoints --------------------------------------------
+    async function getStatus() {
+      try {
+        const r = await fetch('/api/status');
+        if (r.ok) return await r.json();
+      } catch (e) { /* not on a device */ }
+      return null;
+    }
+    async function listDir(path) {
+      const r = await fetch('/api/files?path=' + encodeURIComponent(path));
+      if (!r.ok) throw new Error('listing ' + path + ': HTTP ' + r.status);
+      return r.json();
+    }
+    async function deletePath(path) {
+      const r = await fetch('/delete?path=' + encodeURIComponent(path), { method: 'POST' });
+      if (!r.ok) throw new Error('deleting ' + path + ': HTTP ' + r.status);
+    }
+    async function getSleepScreenSetting() {
+      const r = await fetch('/api/settings?keys=sleepScreen');
+      if (!r.ok) return null;
+      const doc = await r.json();
+      return typeof doc === 'object' && doc ? doc.sleepScreen : null;
+    }
+    async function setSleepScreenSetting(value) {
+      const r = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sleepScreen: value })
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+    }
+
+    function dataUrl(name) {
+      return '/download?path=' + encodeURIComponent(api.dir + '/data/' + name);
+    }
+    async function refreshDataFiles() {
+      const files = await listDir(api.dir + '/data');
+      const byLength = {};
+      for (const f of files) {
+        if (f.isDirectory) continue;
+        if (!/\.(solutions|csv)$/i.test(f.name)) continue;
+        const len = inferMateLength(f.name);
+        if (!len) continue;
+        (byLength[len] = byLength[len] || []).push({ name: f.name, size: f.size || 0 });
+      }
+      for (const len in byLength) byLength[len].sort((a, b) => a.name.localeCompare(b.name));
+      state.dataFiles = byLength;
+    }
+
+    // --- config persistence ---------------------------------------------------
+    async function loadConfig() {
+      try {
+        const r = await fetch(api.pluginFile('config.json'));
+        if (r.ok) Object.assign(state.config, JSON.parse(await r.text()));
+      } catch (e) { /* first run */ }
+    }
+    function saveConfig() {
+      try {
+        api.writeFile(api.dir + '/config.json', bytesToBase64(new TextEncoder().encode(JSON.stringify(state.config))));
+      } catch (e) { console.warn('tsume-sleep: config save failed', e); }
+    }
+
+    // --- generation -------------------------------------------------------------
+    function renderOpts() {
+      return {
+        showSolution: !!state.config.showSolution,
+        showCoords: !!state.config.showCoords,
+        showHand: !!state.config.showHand
+      };
+    }
+    function chosenScreen() {
+      return screenSize(state.config.screen === 'auto' ? screenForDevice(state.device) : state.config.screen);
+    }
+
+    async function ensureSleepDir() {
+      try {
+        await listDir(SLEEP_DIR);
+      } catch (e) {
+        const r = await fetch('/mkdir?name=' + encodeURIComponent(SLEEP_DIR), { method: 'POST' });
+        if (!r.ok) throw new Error('creating /sleep: HTTP ' + r.status);
+      }
+    }
+
+    async function cleanPack(keepCount) {
+      let files;
+      try {
+        files = await listDir(SLEEP_DIR);
+      } catch (e) {
+        return 0;
+      }
+      let n = 0;
+      for (const f of files) {
+        if (!PACK_RE.test(f.name)) continue;
+        const num = Number(f.name.slice(PACK_PREFIX.length, f.name.length - 4));
+        if (num > keepCount) {
+          await deletePath(SLEEP_DIR + '/' + f.name);
+          n++;
+        }
+      }
+      return n;
+    }
+
+    // type: 3|5|9|11|'mix'; returns the problems to render.
+    async function pickProblems(type, count, onProgress) {
+      const available = [];
+      if (type === 'mix') {
+        for (const len in state.dataFiles) {
+          const file = state.config.dataFiles[len] || state.dataFiles[len][0].name;
+          if (state.dataFiles[len].some((f) => f.name === file)) {
+            available.push({ len: Number(len), file: file });
+          }
+        }
+      } else {
+        const list = state.dataFiles[type];
+        if (!list || list.length === 0) throw new Error('no data file for ' + TYPE_LABEL[type] + ' problems (data/*.solutions)');
+        const file = state.config.dataFiles[type] || list[0].name;
+        if (!list.some((f) => f.name === file)) throw new Error('data file not found: ' + file);
+        available.push({ len: type, file: file });
+      }
+      available.sort((a, b) => a.len - b.len);
+      const per = Math.ceil(count / available.length);
+      const problems = [];
+      for (const a of available) {
+        onProgress({ file: a.file, received: 0, totalBytes: 0, problems: 0, phase: 'reading ' + a.file });
+        const got = await sampleProblems(dataUrl(a.file), per, (p) => {
+          onProgress(Object.assign({ file: a.file }, p, { phase: 'reading ' + a.file }));
+        });
+        problems.push.apply(problems, got);
+      }
+      shuffle(problems);
+      problems.length = count;
+      return problems;
+    }
+
+    async function generate(type, count, onProgress, onImage) {
+      count = clampPackSize(count);
+      state.busy = true;
+      try {
+        await ensureSleepDir();
+        const removed = await cleanPack(count);
+        if (removed > 0) onProgress({ phase: 'removed ' + removed + ' old images' });
+        const problems = await pickProblems(type, count, onProgress);
+        const screen = chosenScreen();
+        const canvas = document.createElement('canvas');
+        for (let i = 0; i < problems.length; i++) {
+          const ctx = renderToCanvas(canvas, screen.w, screen.h, problems[i], renderOpts());
+          const rgba = ctx.getImageData(0, 0, screen.w, screen.h).data;
+          const bmp = encodeMonoBmp(rgba, screen.w, screen.h);
+          onProgress({ phase: 'writing image ' + (i + 1) + ' of ' + problems.length });
+          await api.writeFile(SLEEP_DIR + '/' + packFileName(i), bytesToBase64(bmp));
+          if (onImage && i === 0) onImage(problems[0], ctx, screen);
+        }
+        return problems;
+      } finally {
+        state.busy = false;
+      }
+    }
+
+    async function generatePack() {
+      if (state.busy) return;
+      state.busy = true;
+      statusLine.textContent = '';
+      statusLine.style.color = '';
+      const type = state.config.type;
+      const count = clampPackSize(state.config.packSize);
+      try {
+        const problems = await generate(type, count, (p) => {
+          if (p && p.phase) {
+            let msg = p.phase;
+            if (p.totalBytes) msg += ' — ' + (p.received / 1048576).toFixed(1) + ' MB / ' + (p.totalBytes / 1048576).toFixed(1) + ' MB, ' + p.problems + ' problems read';
+            busyMsg(msg + ' …');
+          }
+        }, showPreview);
+        saveConfig();
+        ok('Wrote ' + problems.length + ' images to /sleep/ (tsume-sleep-01.bmp … ' + packFileName(problems.length - 1) + ').');
+      } catch (e) {
+        err('Generate failed: ' + (e && e.message || e));
+      } finally {
+        state.busy = false;
+      }
+    }
+
+    async function cleanUp() {
+      if (state.busy) return;
+      state.busy = true;
+      try {
+        const n = await cleanPack(0);
+        ok(n > 0 ? 'Deleted ' + n + ' images from /sleep/.' : 'No tsume-sleep images found in /sleep/.');
+      } catch (e) {
+        err('Delete failed: ' + (e && e.message || e));
+      } finally {
+        state.busy = false;
+      }
+    }
+
+    // --- preview -----------------------------------------------------------------
+    const previewNormal = el('canvas', { style: 'border:1px solid #999; max-width:220px' });
+    const previewFlipped = el('canvas', { style: 'border:1px solid #999; max-width:220px' });
+    function showPreview(problem, ctx, screen) {
+      // ctx still holds the anti-aliased page; threshold a copy for the flip.
+      const flipped = el('canvas', null, null);
+      flipped.width = screen.w;
+      flipped.height = screen.h;
+      const fctx = flipped.getContext('2d');
+      fctx.translate(screen.w, screen.h);
+      fctx.rotate(Math.PI);
+      fctx.drawImage(ctx.canvas, 0, 0);
+      thresholdCanvas(fctx, screen.w, screen.h);
+      previewNormal.width = screen.w;
+      previewNormal.height = screen.h;
+      const nctx = previewNormal.getContext('2d');
+      nctx.drawImage(ctx.canvas, 0, 0);
+      thresholdCanvas(nctx, screen.w, screen.h);
+      previewFlipped.width = screen.w;
+      previewFlipped.height = screen.h;
+      previewFlipped.getContext('2d').drawImage(flipped, 0, 0);
+      document.getElementById('tsm-preview-wrap').hidden = false;
+    }
+
+    // --- job queue actions (POST /api/plugin-jobs) --------------------------------
+    api.registerAction('fill', function (args) {
+      const type = args && TYPES.indexOf(args.type) !== -1 ? args.type : state.config.type;
+      const count = clampPackSize(args && args.count != null ? args.count : state.config.packSize);
+      return generate(type, count, function () { /* no progress UI needed */ }).then(function (problems) {
+        return { written: problems.length };
+      });
+    });
+    api.registerAction('clean', function () {
+      return cleanPack(0).then(function (n) { return { deleted: n }; });
+    });
+
+    // --- UI ------------------------------------------------------------------------
+    const radioGroup = {};
+    function radio(type) {
+      const r = el('input', { type: 'radio', name: 'tsm-type' }, null);
+      r.value = String(type);
+      if (String(state.config.type) === String(type)) r.checked = true;
+      r.addEventListener('change', function () {
+        state.config.type = type === 'mix' ? 'mix' : Number(type);
+        saveConfig();
+      });
+      radioGroup[type] = r;
+      return el('label', { style: 'margin-right:12px' }, [r, ' ' + (type === 'mix' ? 'Mix (all available)' : TYPE_LABEL[type] + ' problems')]);
+    }
+
+    const typeRow = el('p', {}, TYPES.map(radio));
+
+    const packInput = el('input', { type: 'number', min: String(MIN_PACK), max: String(MAX_PACK), style: 'width:5em' }, null);
+    packInput.value = String(state.config.packSize);
+    packInput.addEventListener('change', function () {
+      state.config.packSize = clampPackSize(packInput.value);
+      packInput.value = String(state.config.packSize);
+      saveConfig();
+    });
+
+    const showSolutionChk = el('input', { type: 'checkbox' }, null);
+    showSolutionChk.checked = !!state.config.showSolution;
+    showSolutionChk.addEventListener('change', function () { state.config.showSolution = showSolutionChk.checked; saveConfig(); });
+    const showCoordsChk = el('input', { type: 'checkbox' }, null);
+    showCoordsChk.checked = !!state.config.showCoords;
+    showCoordsChk.addEventListener('change', function () { state.config.showCoords = showCoordsChk.checked; saveConfig(); });
+    const showHandChk = el('input', { type: 'checkbox' }, null);
+    showHandChk.checked = !!state.config.showHand;
+    showHandChk.addEventListener('change', function () { state.config.showHand = showHandChk.checked; saveConfig(); });
+
+    const screenSelect = el('select', null, null);
+    const autoOpt = el('option', { value: 'auto', text: 'Auto (detect from device)' }, null);
+    screenSelect.appendChild(autoOpt);
+    for (const key of Object.keys(SCREENS)) {
+      screenSelect.appendChild(el('option', { value: key, text: key + ' — ' + SCREENS[key].hint }, null));
+    }
+    screenSelect.value = state.config.screen || 'auto';
+    screenSelect.addEventListener('change', function () {
+      state.config.screen = screenSelect.value;
+      saveConfig();
+    });
+
+    const dataSelects = {};
+    const dataTable = el('table', { style: 'border-collapse:collapse' }, null);
+    function rebuildDataSelects() {
+      dataTable.replaceChildren();
+      for (const k in dataSelects) delete dataSelects[k];
+      const lengths = Object.keys(state.dataFiles).map(Number).sort((a, b) => a - b);
+      if (lengths.length === 0) {
+        dataTable.appendChild(el('tr', null, [el('td', { text: 'No data files found. Put .solutions files into the data/ subfolder of this plugin (see the readme).' }, null)]));
+        return;
+      }
+      for (const len of lengths) {
+        const files = state.dataFiles[len];
+        const sel = el('select', null, null);
+        const current = state.config.dataFiles[len] || files[0].name;
+        for (const f of files) {
+          sel.appendChild(el('option', { value: f.name, text: f.name + '  (' + (f.size / 1048576).toFixed(1) + ' MB)' }, null));
+        }
+        sel.value = current;
+        if (sel.value !== current) sel.value = files[0].name;
+        (function (length) {
+          sel.addEventListener('change', function () {
+            state.config.dataFiles[length] = sel.value;
+            saveConfig();
+          });
+        })(len);
+        dataSelects[len] = sel;
+        dataTable.appendChild(el('tr', null, [
+          el('td', { text: TYPE_LABEL[len] + ':', style: 'padding:2px 12px 2px 0; white-space:nowrap' }, null),
+          el('td', { style: 'padding:2px 0' }, [sel])
+        ]));
+      }
+    }
+
+    const urlInput = el('input', { type: 'url', placeholder: 'https://…/sente-mate3.solutions', style: 'width:24em' }, null);
+    const urlButton = button('Download to data/', function () {
+      const url = urlInput.value.trim();
+      if (!url || state.busy) return;
+      let name;
+      try {
+        name = new URL(url, location.origin).pathname.split('/').filter(Boolean).pop();
+      } catch (e) {
+        name = null;
+      }
+      name = (name || 'import.solutions').replace(/[^A-Za-z0-9._-]/g, '_');
+      busyMsg('Downloading ' + name + ' — the device fetches this at Wi-Fi speed, large files take a while …');
+      api.fetchToSd(url, api.dir + '/data/' + name, {})
+        .then(function () {
+          ok('Saved data/' + name + '.');
+          urlInput.value = '';
+          return refreshDataFiles();
+        })
+        .then(function () {
+          rebuildDataSelects();
+          saveConfig();
+        })
+        .catch(function (e) {
+          err('Download failed: ' + (e && e.message || e));
+        });
+    });
+
+    const previewWrap = el('div', { id: 'tsm-preview-wrap', style: 'margin-top:10px' }, [
+      el('p', { text: 'Preview — left as shown on the e-paper, right with the device flipped (solution reads normally):' }, null),
+      el('div', { style: 'display:flex; gap:12px' }, [
+        el('div', null, [el('p', { text: 'as shown' }), previewNormal]),
+        el('div', null, [el('p', { text: 'device flipped' }), previewFlipped])
+      ])
+    ]);
+    previewWrap.hidden = true;
+
+    const genButton = button('Generate pack', generatePack, 'margin-top:8px');
+    const delButton = button('Delete pack from /sleep/', cleanUp, 'margin-top:8px; margin-left:8px');
+
+    const sleepBmpWarn = el('p', { style: 'color:#a00' }, null);
+    sleepBmpWarn.hidden = true;
+    const customWarn = el('p', { style: 'color:#a00' }, null);
+    customWarn.hidden = true;
+
+    container.appendChild(el('h2', { text: 'tsume shogi sleep screen' }, null));
+    container.appendChild(el('p', {}, [
+      'Random tsumeshogi problems as sleep screen images. The solution is printed ',
+      el('i', { text: 'upside down' }, null),
+      ' at the bottom — flip the device over to read it. Images go to /sleep/, which the reader cycles through as the Custom sleep screen.'
+    ], null));
+    container.appendChild(typeRow);
+    container.appendChild(el('p', {}, [
+      'Pack size: ', packInput, '  (1–' + MAX_PACK + ' images)'
+    ], null));
+    container.appendChild(el('p', {}, [
+      el('label', null, [showSolutionChk, ' show solution (upside down)']),
+      el('label', { style: 'margin-left:12px' }, [showCoordsChk, ' show board coordinates']),
+      el('label', { style: 'margin-left:12px' }, [showHandChk, ' show captured pieces (持駒)'])
+    ], null));
+    container.appendChild(el('p', {}, [el('label', null, ['Screen: ', screenSelect])], null));
+    container.appendChild(el('p', { text: 'Data files (data/ in this plugin folder):' }, null));
+    container.appendChild(dataTable);
+    container.appendChild(el('p', { style: 'margin-top:8px' }, [
+      'Import data: ', urlInput, ' ', urlButton
+    ], null));
+    container.appendChild(sleepBmpWarn);
+    container.appendChild(customWarn);
+    container.appendChild(el('p', null, [genButton, delButton]));
+    container.appendChild(previewWrap);
+    container.appendChild(statusLine);
+
+    // --- startup -----------------------------------------------------------------
+    (async function init() {
+      await loadConfig();
+      if (!state.config.type || TYPES.indexOf(state.config.type) === -1) state.config.type = 'mix';
+      state.config.packSize = clampPackSize(state.config.packSize);
+      try {
+        const status = await getStatus();
+        state.device = status ? status.device : null;
+        if (state.device) {
+          container.insertBefore(
+            el('p', { text: 'Detected device: ' + state.device + (state.config.screen === 'auto' ? ' — screen ' + SCREENS[screenForDevice(state.device)].w + '×' + SCREENS[screenForDevice(state.device)].h : '') }, null),
+            container.firstChild.nextSibling
+          );
+        }
+      } catch (e) { /* offline preview */ }
+      screenSelect.value = state.config.screen || 'auto';
+      radioGroup[state.config.type === 'mix' ? 'mix' : state.config.type].checked = true;
+      try {
+        await refreshDataFiles();
+      } catch (e) {
+        err('Could not list data files: ' + (e && e.message || e));
+      }
+      rebuildDataSelects();
+      try {
+        const rootFiles = await listDir('/');
+        state.sleepBmp = rootFiles.some((f) => f.name === 'sleep.bmp');
+        if (state.sleepBmp) {
+          sleepBmpWarn.textContent = 'A /sleep.bmp file exists: the reader always shows it instead of /sleep/ images. Delete or rename it in the file manager to use the pack.';
+          sleepBmpWarn.hidden = false;
+        }
+        const sleepScreen = await getSleepScreenSetting();
+        if (sleepScreen !== null && Number(sleepScreen) !== 2) {
+          const fix = button('Set sleep screen to Custom', function () {
+            setSleepScreenSetting(2).then(function () {
+              ok('Sleep screen set to Custom. The pack appears the next time the reader sleeps.');
+              customWarn.hidden = true;
+            }).catch(function (e) {
+              err('Could not change the setting: ' + (e && e.message || e));
+            });
+          });
+          customWarn.append('The sleep screen is not set to Custom, so the pack will not be shown. ', fix);
+          customWarn.hidden = false;
+        }
+      } catch (e) { /* settings unavailable */ }
+    })();
+
+    // Keep the plugin page responsive while a job runs: the job queue does not
+    // need the page to re-render, it only needs this script loaded.
+  });
+})();

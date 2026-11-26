@@ -1,0 +1,22 @@
+{
+  "name": "tsume-sleep",
+  "title": "tsume shogi sleep screen",
+  "description": "random tsumeshogi problems as sleep screen images, solution printed upside down",
+  "author": "lukas",
+  "version": "0.1.0",
+  "mount": "settings",
+  "compatibility": {
+    "firmware_family": ["crosspoint"],
+    "plugin_api_min": 1
+  },
+  "files": [
+    "manifest.json",
+    "plugin.js",
+    "README.md",
+    "DETAILS.md",
+    "data/mate3.solutions",
+    "data/mate5.solutions",
+    "data/mate9.solutions",
+    "data/mate11.solutions"
+  ]
+}
