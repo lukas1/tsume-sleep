@@ -264,8 +264,10 @@
   const SENTE_ICON = '\u2617';
 
   function drawTile(ctx, x, y, c, piece) {
-    // Plain kanji centred in the cell. Gote pieces are flipped vertically so
-    // the two sides can be told apart at a glance.
+    // Plain kanji centred in the cell. Gote pieces are rotated 180° (as on a
+    // physical set — a rotation, not a mirror), so the two sides are
+    // distinguishable and the board reads correctly when the reader is turned
+    // over to read the solution.
     ctx.save();
     ctx.fillStyle = '#000';
     ctx.textAlign = 'center';
@@ -275,7 +277,7 @@
       ctx.fillText(pieceKanji(piece), x + c / 2, y + c / 2);
     } else {
       ctx.translate(x + c / 2, y + c / 2);
-      ctx.scale(1, -1);
+      ctx.rotate(Math.PI);
       ctx.fillText(pieceKanji(piece), 0, 0);
     }
     ctx.restore();

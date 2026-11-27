@@ -68,8 +68,8 @@ screen:
  │ ♖ 持駒: 桂 歩               │  gote hand (above the board)
  │  9 8 7 6 5 4 3 2 1         │
  │ ┌──────────────────────┐   │
- │ │   9×9 board + a…i    │   │  plain kanji; gote pieces are
- │ └──────────────────────┘   │  flipped vertically to mark the side
+ │ │   9×9 board + a…i    │   │  plain kanji; gote pieces rotated
+ │ └──────────────────────┘   │  180° to mark the side
  │ 持駒: 飛 歩3 ♗             │  sente hand (below the board)
  │ Sente to play and mate in 5│  task line
  │ ─────────────────────────  │  thin rule
