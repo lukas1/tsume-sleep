@@ -1,0 +1,39 @@
+# Plugin Hub publication checks.
+#
+# Runs the author-side contract validator (PLUGIN_HUB_CONTRACT.md) plus the
+# unit tests, builds a verification ZIP of the declared install set and
+# inspects its members. When a release tag is pushed/published, the tag is
+# checked against the manifest version so immutable releases stay consistent.
+name: Publish checks
+
+on:
+  push:
+  pull_request:
+  release:
+    types: [published]
+
+jobs:
+  contract:
+    name: Unit tests + Plugin Hub contract validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Unit tests
+        run: node test/test.js
+
+      - name: Validate payload and build verification ZIP
+        run: node tools/validate_plugin.mjs --zip dist/tsume-sleep-verify.zip
+
+      - name: Inspect verification ZIP members
+        run: node tools/validate_plugin.mjs --list-zip dist/tsume-sleep-verify.zip
+
+      - name: Verify release tag matches manifest version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: node tools/validate_plugin.mjs --expect-tag "${GITHUB_REF#refs/tags/}"
