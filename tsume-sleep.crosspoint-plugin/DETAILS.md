@@ -81,7 +81,9 @@ screen:
 The solution line is centred between the two rules and drawn with
 `ctx.rotate(π)` about the band centre, so the whole image stays upright while
 only the moves are inverted. Long solutions wrap to two lines at the
-mid-token boundary and each line is font-fitted independently.
+mid-token boundary, each line font-fitted independently; when that happens
+the band grows from 56 px to 76 px (scaled) so the two lines never crowd
+each other.
 
 Fonts are the canvas defaults (serif for the page, matching the newspaper
 style); no web fonts are shipped, so rendering is deterministic across

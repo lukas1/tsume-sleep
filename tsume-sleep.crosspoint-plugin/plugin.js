@@ -355,7 +355,7 @@
     } else {
       for (let i = 0; i < 2; i++) {
         ctx.font = lines[i].size + 'px ' + SERIF;
-        ctx.fillText(lines[i].text, 0, i === 0 ? -Math.round(7 * s) : Math.round(7 * s));
+        ctx.fillText(lines[i].text, 0, i === 0 ? -Math.round(13 * s) : Math.round(13 * s));
       }
     }
     ctx.restore();
@@ -425,7 +425,11 @@
     y += Math.round(16 * s);
 
     // Footer: task line, then the upside-down solution between two rules.
-    const rule1 = H - Math.round(56 * s);
+    // A solution that wraps to two lines gets a taller band (same test as
+    // drawSolution: the full line must not fit at the one-line threshold).
+    ctx.font = Math.max(9, Math.round(16 * s)) + 'px ' + SERIF;
+    const twoLine = ctx.measureText('Solution: ' + problem.moves).width > (W - 2 * M - Math.round(8 * s));
+    const rule1 = H - Math.round((twoLine ? 76 : 56) * s);
     const rule2 = H - Math.round(16 * s);
     const captionSize = Math.round(25 * s);
     ctx.font = 'bold ' + captionSize + 'px ' + SERIF;
