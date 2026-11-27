@@ -65,12 +65,12 @@ screen:
  │ ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬ │
  │ ▬ TSUME SHOGI ▬            │  double rule masthead
  │ ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬ │
- │ ○ 持駒: 桂 歩               │  gote hand (above the board)
+ │ ♖ 持駒: 桂 歩               │  gote hand (above the board)
  │  9 8 7 6 5 4 3 2 1         │
  │ ┌──────────────────────┐   │
- │ │   9×9 board + a…i    │   │  piece tiles: outline, kanji,
- │ └──────────────────────┘   │  promotion tint handled by the piece set
- │ ● 持駒: 飛 歩3             │  sente hand (below the board)
+ │ │   9×9 board + a…i    │   │  plain kanji; gote pieces are
+ │ └──────────────────────┘   │  flipped vertically to mark the side
+ │ 持駒: 飛 歩3 ♗             │  sente hand (below the board)
  │ Sente to play and mate in 5│  task line
  │ ─────────────────────────  │  thin rule
  │  ˙˙˙ upside-down solution ˙˙˙ │  PSN moves rotated 180°

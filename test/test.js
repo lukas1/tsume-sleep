@@ -218,7 +218,7 @@ assert.deepStrictEqual(c.screenSize('nonsense'), { w: 480, h: 800 });
     lineWidth: 0, lineJoin: '', letterSpacing: '',
     fillRect(x, y, w, h) { calls.push(['fillRect', x, y, w, h]); },
     beginPath() { }, moveTo() { }, lineTo() { }, closePath() { }, fill() { }, stroke() { },
-    save() { }, restore() { }, translate() { }, rotate() { },
+    save() { }, restore() { }, translate() { }, rotate() { }, scale() { },
     fillText(t, x, y) { calls.push(['fillText', t, x, y]); },
     measureText(t) { const m = /(\d+)\s*px/.exec(this.font); return { width: t.length * (m ? Number(m[1]) : 12) * 0.5 }; },
     drawImage() { }, clearRect() { }
@@ -233,6 +233,9 @@ assert.deepStrictEqual(c.screenSize('nonsense'), { w: 480, h: 800 });
     assert.ok(texts.includes('TSUME SHOGI'), W + 'x' + H + ': no title');
     assert.ok(texts.some((t) => t.startsWith('Sente to play and mate in')), W + 'x' + H + ': no task line');
     assert.ok(texts.some((t) => t.startsWith('Solution:')), W + 'x' + H + ': no solution');
+    // hand-line icons: U+2616 for gote, U+2617 for sente
+    assert.ok(texts.includes('\u2616'), W + 'x' + H + ': no gote icon');
+    assert.ok(texts.includes('\u2617'), W + 'x' + H + ': no sente icon');
     // rank labels run a (top) .. i (bottom) down the right of the board
     const rankLabels = calls
       .filter((c2) => c2[0] === 'fillText' && /^[a-i]$/.test(c2[1]) && c2[2] > W * 0.7)

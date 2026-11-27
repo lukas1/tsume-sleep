@@ -255,71 +255,56 @@
     ctx.fillRect(x0, y, x1 - x0, w);
   }
 
-  // Shogi tile: flat top, sides, then two edges meeting in a downward point.
-  // Gote pieces are drawn rotated 180°, as on a printed set.
-  function tilePoints(x, y, c, pad) {
-    return [
-      [x + pad, y + pad],
-      [x + c - pad, y + pad],
-      [x + c - pad, y + c - pad * 2.2],
-      [x + c / 2, y + c - pad * 0.55],
-      [x + pad, y + c - pad * 2.2]
-    ];
+  function isSentePiece(piece) {
+    return piece !== piece.toLowerCase();
   }
 
-  function traceTile(ctx, pts) {
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-    ctx.closePath();
-  }
-
-  function drawMiniTile(ctx, x, y, size, sente) {
-    const pad = size * 0.16;
-    const pts = tilePoints(x, y, size, pad);
-    ctx.save();
-    if (!sente) {
-      ctx.translate(x + size / 2, y + size / 2);
-      ctx.rotate(Math.PI);
-      ctx.translate(-(x + size / 2), -(y + size / 2));
-    }
-    traceTile(ctx, pts);
-    // Sente is solid black, gote white with an outline.
-    ctx.fillStyle = sente ? '#000' : '#fff';
-    ctx.strokeStyle = '#000';
-    ctx.lineWidth = Math.max(1, size * 0.09);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
+  // Hand-line icons: ♖ for gote, ♗ for sente (plain text, no rotation).
+  const GOTE_ICON = '\u2616';
+  const SENTE_ICON = '\u2617';
 
   function drawTile(ctx, x, y, c, piece) {
-    // Plain kanji centred in the cell — no tile shape.
+    // Plain kanji centred in the cell. Gote pieces are flipped vertically so
+    // the two sides can be told apart at a glance.
     ctx.save();
     ctx.fillStyle = '#000';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = Math.floor(c * 0.56) + 'px ' + CJK;
-    ctx.fillText(pieceKanji(piece), x + c / 2, y + c / 2);
+    if (isSentePiece(piece)) {
+      ctx.fillText(pieceKanji(piece), x + c / 2, y + c / 2);
+    } else {
+      ctx.translate(x + c / 2, y + c / 2);
+      ctx.scale(1, -1);
+      ctx.fillText(pieceKanji(piece), 0, 0);
+    }
     ctx.restore();
   }
 
   function drawHandLine(ctx, x0, x1, baseline, text, side, s) {
     const size = Math.max(11, Math.round(15 * s));
+    const iconSize = Math.round(size * 1.25);
     const label = '持駒: ' + text;
-    ctx.font = size + 'px ' + CJK;
     ctx.textBaseline = 'alphabetic';
-    const icon = Math.round(size * 1.4);
+    ctx.fillStyle = '#000';
+    const icon = side === 'gote' ? GOTE_ICON : SENTE_ICON;
     const gap = Math.round(4 * s);
+    ctx.font = iconSize + 'px ' + CJK;
+    const iconW = ctx.measureText(icon).width;
+    ctx.font = size + 'px ' + CJK;
+    const w = ctx.measureText(label).width;
+    ctx.textAlign = 'left';
+    ctx.font = iconSize + 'px ' + CJK;
     if (side === 'gote') {
-      drawMiniTile(ctx, x0, baseline - size * 0.92, icon, false);
-      ctx.textAlign = 'left';
-      ctx.fillText(label, x0 + icon + gap, baseline);
+      ctx.fillText(icon, x0, baseline);
     } else {
-      const w = ctx.measureText(label).width;
-      ctx.textAlign = 'left';
-      ctx.fillText(label, x1 - icon - gap - w, baseline);
-      drawMiniTile(ctx, x1 - icon, baseline - size * 0.92, icon, true);
+      ctx.fillText(icon, x1 - iconW, baseline);
+    }
+    ctx.font = size + 'px ' + CJK;
+    if (side === 'gote') {
+      ctx.fillText(label, x0 + iconW + gap, baseline);
+    } else {
+      ctx.fillText(label, x1 - iconW - gap - w, baseline);
     }
   }
 
