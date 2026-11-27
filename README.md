@@ -11,6 +11,35 @@ down** at the bottom — flip the device over to read it.
   [`DETAILS.md`](tsume-sleep.crosspoint-plugin/DETAILS.md) (how it works,
   simulator testing).
 - Tests: `node test/test.js`; visual preview: `test/preview.html`.
+- Contract validation: `node tools/validate_plugin.mjs --zip` (also runs in
+  GitHub Actions on every push, PR and release).
+
+## Publishing (Plugin Hub)
+
+The payload follows the [Plugin Hub plugin contract](https://github.com/crosspoint-reader/crosspoint-plugin-hub/blob/main/PLUGIN_HUB_CONTRACT.md):
+stable ID `tsume-sleep`, version `MAJOR.MINOR.PATCH`, explicit `manifest.files`
+allowlist, dev files outside the payload.
+
+- **Repo topic:** the public GitHub repository carries the topic
+  `crosspoint-plugin` (preferred discovery mechanism).
+- **Release:** a non-draft, non-prerelease GitHub Release at tag `v0.1.0`,
+  matching the manifest version. No release assets are attached — the Hub
+  pins the payload files to the immutable release tag and generates the
+  distribution catalog itself.
+- **Immutability:** release tags are never reused or rewritten. Every
+  runtime change that installed users should receive gets a new
+  `MAJOR.MINOR.PATCH` version, a new tag and a new release.
+
+## Firmware support
+
+This is a standard browser plugin of the existing CrossPoint plugin system
+(it registers via `CrossPoint.registerPlugin` and uses the documented host
+APIs `writeFile`, `fetchToSd`, `pluginFile`, `registerAction` and the
+same-origin file/settings endpoints). It therefore runs on **stock
+CrossPoint firmware**, which advertises `firmware_family: crosspoint` and
+`plugin_api` 1 — exactly what the manifest declares in `compatibility`.
+No SD theme-pack or wallpaper-pack capabilities are involved; those belong
+to a separate extension system that stock firmware does not implement.
 
 The puzzle data is sampled from the tsume-generator project's
 `sente-mateN.solutions` output (SFEN + PSN solutions, one problem per line);

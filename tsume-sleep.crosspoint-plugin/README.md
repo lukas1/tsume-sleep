@@ -14,9 +14,11 @@ A4 (552x768) and Metalio E-Ink 4 Plus (684x1216).
 
 ## Install
 
-The files in `tsume-sleep.crosspoint-plugin/` are the whole plugin — no build
-step. Copy them to `/plugins/tsume-sleep/` on the SD card, or create that
-folder in the reader's web file manager and upload the files into it.
+If your reader has the Plugin Hub installed, the plugin is also available
+from its Community catalog (Home → Plugins) — no manual copy needed.
+Otherwise the files in `tsume-sleep.crosspoint-plugin/` are the whole plugin —
+no build step. Copy them to `/plugins/tsume-sleep/` on the SD card, or create
+that folder in the reader's web file manager and upload the files into it.
 
 1. Open the reader's web UI (e.g. `http://10.11.99.1/`) and go to
    **Settings → tsume shogi sleep screen**.
