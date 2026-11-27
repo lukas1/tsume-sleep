@@ -77,8 +77,6 @@ correctly.
 | Type | `3` / `5` / `9` / `11` / `Mix` — which mate lengths to draw from |
 | Pack size | 1–100 images per pack |
 | Show solution | omit the upside-down solution line (puzzle-only screens) |
-| Show board coordinates | printed `9…1` / `a…i` labels |
-| Show captured pieces | 持駒 hand lines above (gote) and below (sente) |
 | Screen | auto-detect, or force 480x800 / 528x792 / 552x768 / 684x1216 |
 | Data files | per mate length, which `.solutions` file to use |
 

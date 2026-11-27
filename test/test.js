@@ -233,12 +233,12 @@ assert.deepStrictEqual(c.screenSize('nonsense'), { w: 480, h: 800 });
     assert.ok(texts.includes('TSUME SHOGI'), W + 'x' + H + ': no title');
     assert.ok(texts.some((t) => t.startsWith('Sente to play and mate in')), W + 'x' + H + ': no task line');
     assert.ok(texts.some((t) => t.startsWith('Solution:')), W + 'x' + H + ': no solution');
-    // rank labels run i (top) .. a (bottom) down the right of the board
+    // rank labels run a (top) .. i (bottom) down the right of the board
     const rankLabels = calls
       .filter((c2) => c2[0] === 'fillText' && /^[a-i]$/.test(c2[1]) && c2[2] > W * 0.7)
       .sort((p, q) => p[3] - q[3])
       .map((c2) => c2[1]);
-    assert.deepStrictEqual(rankLabels, ['i', 'h', 'g', 'f', 'e', 'd', 'c', 'b', 'a'],
+    assert.deepStrictEqual(rankLabels, ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'],
       W + 'x' + H + ': rank labels ' + rankLabels.join(''));
     // every drawn fillRect must stay inside the page
     for (const f of calls.filter((c2) => c2[0] === 'fillRect')) {

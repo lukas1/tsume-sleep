@@ -58,10 +58,6 @@
     '+R': '龍', '+B': '馬', '+S': '全', '+N': '圭', '+L': '杏', '+P': 'と'
   };
 
-  function isSentePiece(piece) {
-    return piece !== piece.toLowerCase();
-  }
-
   function pieceKanji(piece) {
     return KANJI[piece.toUpperCase()] || '?';
   }
@@ -288,7 +284,8 @@
       ctx.translate(-(x + size / 2), -(y + size / 2));
     }
     traceTile(ctx, pts);
-    ctx.fillStyle = '#fff';
+    // Sente is solid black, gote white with an outline.
+    ctx.fillStyle = sente ? '#000' : '#fff';
     ctx.strokeStyle = '#000';
     ctx.lineWidth = Math.max(1, size * 0.09);
     ctx.fill();
@@ -297,35 +294,13 @@
   }
 
   function drawTile(ctx, x, y, c, piece) {
-    const pad = c * 0.09;
-    const pts = tilePoints(x, y, c, pad);
+    // Plain kanji centred in the cell — no tile shape.
     ctx.save();
-    if (!isSentePiece(piece)) {
-      ctx.translate(x + c / 2, y + c / 2);
-      ctx.rotate(Math.PI);
-      ctx.translate(-(x + c / 2), -(y + c / 2));
-    }
-    // White halo first: knocks out the grid lines under the tile.
-    ctx.lineJoin = 'miter';
-    ctx.fillStyle = '#fff';
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = Math.max(4, c * 0.12);
-    traceTile(ctx, pts);
-    ctx.fill();
-    ctx.stroke();
-    // Tile outline.
-    ctx.fillStyle = '#fff';
-    ctx.strokeStyle = '#000';
-    ctx.lineWidth = Math.max(1.5, c * 0.045);
-    traceTile(ctx, pts);
-    ctx.fill();
-    ctx.stroke();
-    // Kanji.
     ctx.fillStyle = '#000';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = Math.floor(c * 0.52) + 'px ' + CJK;
-    ctx.fillText(pieceKanji(piece), x + c / 2, y + c / 2 + c * 0.02);
+    ctx.font = Math.floor(c * 0.56) + 'px ' + CJK;
+    ctx.fillText(pieceKanji(piece), x + c / 2, y + c / 2);
     ctx.restore();
   }
 
@@ -403,8 +378,6 @@
   function renderPuzzle(ctx, W, H, problem, opts) {
     opts = opts || {};
     const showSolution = opts.showSolution !== false;
-    const showCoords = opts.showCoords !== false;
-    const showHand = opts.showHand !== false;
     const s = W / 480; // type scale relative to the reference 480 px width
     const M = Math.round(MARGIN * s);
 
@@ -431,26 +404,21 @@
     y += Math.round(24 * s);
 
     // Gote hand, above the board.
-    if (showHand) {
-      drawHandLine(ctx, M, W - M, y, problem.goteHand, 'gote', s);
-      y += Math.round(20 * s);
-    }
+    drawHandLine(ctx, M, W - M, y, problem.goteHand, 'gote', s);
+    y += Math.round(20 * s);
 
-    // Board: 9x9 grid, standard orientation (gote on top); coordinates like a
-    // printed problem: files 9..1 across the top, ranks i..a down the right.
-    const coord = showCoords ? Math.round(14 * s) : 0;
+    // Board: 9x9 grid, coordinates like a printed problem (9..1 top, a..i right).
+    const coord = Math.round(14 * s);
     const cell = Math.floor((W - 2 * M - coord) / 9);
     const boardPx = cell * 9;
     const bx = M + Math.floor((W - 2 * M - coord - boardPx) / 2);
     const by = y;
-    if (showCoords) {
-      ctx.font = Math.max(10, Math.round(12 * s)) + 'px ' + SERIF;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'alphabetic';
-      for (let k = 0; k < 9; k++) {
-        ctx.fillText(String(9 - k), bx + k * cell + cell / 2, by - Math.round(4 * s));
-        ctx.fillText(String.fromCharCode(105 - k), bx + boardPx + Math.round(9 * s), by + k * cell + cell / 2 + Math.round(4 * s));
-      }
+    ctx.font = Math.max(10, Math.round(12 * s)) + 'px ' + SERIF;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    for (let k = 0; k < 9; k++) {
+      ctx.fillText(String(9 - k), bx + k * cell + cell / 2, by - Math.round(4 * s));
+      ctx.fillText(String.fromCharCode(97 + k), bx + boardPx + Math.round(9 * s), by + k * cell + cell / 2 + Math.round(4 * s));
     }
     for (let k = 0; k <= 9; k++) {
       ctx.fillRect(bx + k * cell, by, 1, boardPx + 1);
@@ -464,12 +432,10 @@
     }
     y = by + boardPx;
 
-    // Sente hand, below the board.
-    if (showHand) {
-      y += Math.round(8 * s);
-      drawHandLine(ctx, M, W - M, y, problem.senteHand, 'sente', s);
-      y += Math.round(18 * s);
-    }
+    // Sente hand, below the board — well clear of the grid.
+    y += Math.round(24 * s);
+    drawHandLine(ctx, M, W - M, y, problem.senteHand, 'sente', s);
+    y += Math.round(16 * s);
 
     // Footer: task line, then the upside-down solution between two rules.
     const rule1 = H - Math.round(56 * s);
@@ -607,8 +573,6 @@
         packSize: 20,
         screen: 'auto',
         showSolution: true,
-        showCoords: true,
-        showHand: true,
         dataFiles: {}
       },
       // length -> [{name, size}]
@@ -710,11 +674,7 @@
 
     // --- generation -------------------------------------------------------------
     function renderOpts() {
-      return {
-        showSolution: !!state.config.showSolution,
-        showCoords: !!state.config.showCoords,
-        showHand: !!state.config.showHand
-      };
+      return { showSolution: !!state.config.showSolution };
     }
     function chosenScreen() {
       return screenSize(state.config.screen === 'auto' ? screenForDevice(state.device) : state.config.screen);
@@ -904,12 +864,6 @@
     const showSolutionChk = el('input', { type: 'checkbox' }, null);
     showSolutionChk.checked = !!state.config.showSolution;
     showSolutionChk.addEventListener('change', function () { state.config.showSolution = showSolutionChk.checked; saveConfig(); });
-    const showCoordsChk = el('input', { type: 'checkbox' }, null);
-    showCoordsChk.checked = !!state.config.showCoords;
-    showCoordsChk.addEventListener('change', function () { state.config.showCoords = showCoordsChk.checked; saveConfig(); });
-    const showHandChk = el('input', { type: 'checkbox' }, null);
-    showHandChk.checked = !!state.config.showHand;
-    showHandChk.addEventListener('change', function () { state.config.showHand = showHandChk.checked; saveConfig(); });
 
     const screenSelect = el('select', null, null);
     const autoOpt = el('option', { value: 'auto', text: 'Auto (detect from device)' }, null);
@@ -1011,9 +965,7 @@
       'Pack size: ', packInput, '  (1–' + MAX_PACK + ' images)'
     ], null));
     container.appendChild(el('p', {}, [
-      el('label', null, [showSolutionChk, ' show solution (upside down)']),
-      el('label', { style: 'margin-left:12px' }, [showCoordsChk, ' show board coordinates']),
-      el('label', { style: 'margin-left:12px' }, [showHandChk, ' show captured pieces (持駒)'])
+      el('label', null, [showSolutionChk, ' show solution (upside down)'])
     ], null));
     container.appendChild(el('p', {}, [el('label', null, ['Screen: ', screenSelect])], null));
     container.appendChild(el('p', { text: 'Data files (data/ in this plugin folder):' }, null));
