@@ -131,13 +131,15 @@ assert.strictEqual(c.clampPackSize(50), 50);
 {
   const dataFiles = [
     { name: 'mate9.solutions', size: 1 },
+    { name: 'mate11.solutions', size: 1 },
     { name: 'mate3.solutions', size: 1 },
     { name: 'sente-mate7.solutions', size: 1 }
   ];
-  // Requested names come back sorted as file objects.
+  // Requested names come back in natural order — numeric parts compare
+  // numerically, so mate3 sorts before mate11 (not lexicographically).
   assert.deepStrictEqual(
-    c.pickSources(dataFiles, ['sente-mate7.solutions', 'mate3.solutions']),
-    [{ name: 'mate3.solutions', size: 1 }, { name: 'sente-mate7.solutions', size: 1 }]);
+    c.pickSources(dataFiles, ['sente-mate7.solutions', 'mate11.solutions', 'mate3.solutions']),
+    [{ name: 'mate3.solutions', size: 1 }, { name: 'mate11.solutions', size: 1 }, { name: 'sente-mate7.solutions', size: 1 }]);
   // Duplicates collapse; an unknown file is an error.
   assert.strictEqual(c.pickSources(dataFiles, ['mate3.solutions', 'mate3.solutions']).length, 1);
   assert.throws(() => c.pickSources(dataFiles, ['missing.solutions']), /data file not found/);

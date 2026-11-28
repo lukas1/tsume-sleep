@@ -188,6 +188,12 @@
     return out;
   }
 
+  // Natural file order: numeric parts compare numerically, so "mate3"
+  // sorts before "mate11"; other names follow alphabetically.
+  function fileOrder(a, b) {
+    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  }
+
   // Resolve a list of data file names to sorted [{name, size}]; throws when a
   // requested file is not in the data folder.
   function pickSources(dataFiles, names) {
@@ -197,7 +203,7 @@
       if (!f) throw new Error('data file not found: ' + name);
       out.push(f);
     }
-    out.sort((a, b) => a.name.localeCompare(b.name));
+    out.sort(fileOrder);
     return out;
   }
 
@@ -677,7 +683,7 @@
         if (!/\.(solutions|csv)$/i.test(f.name)) continue;
         list.push({ name: f.name, size: f.size || 0 });
       }
-      list.sort((a, b) => a.name.localeCompare(b.name));
+      list.sort(fileOrder);
       state.dataFiles = list;
     }
 

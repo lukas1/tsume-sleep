@@ -22,7 +22,7 @@ allowlist, dev files outside the payload.
 
 - **Repo topic:** the public GitHub repository carries the topic
   `crosspoint-plugin` (preferred discovery mechanism).
-- **Release:** a non-draft, non-prerelease GitHub Release at tag `v0.3.0`,
+- **Release:** a non-draft, non-prerelease GitHub Release at tag `v0.3.1`,
   matching the manifest version. No release assets are attached — the Hub
   pins the payload files to the immutable release tag and generates the
   distribution catalog itself.
