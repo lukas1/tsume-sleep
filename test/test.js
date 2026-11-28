@@ -1,4 +1,4 @@
-// node test/test.js — checks SFEN/PSN parsing, problem-type selection, data-file
+// node test/test.js — checks SFEN/PSN parsing, problem-pack selection, data-file
 // sampling, the BMP encoder, screen detection and validates every line of the
 // bundled data.
 'use strict';
@@ -86,57 +86,61 @@ assert.strictEqual(c.clampPackSize(0), 1);
 assert.strictEqual(c.clampPackSize('abc'), 1);
 assert.strictEqual(c.clampPackSize(50), 50);
 
-// --- problem-type selection (checkbox model) ----------------------------------
+// --- problem-pack selection (one checkbox per data file) ----------------------
 
 {
-  assert.deepStrictEqual(c.TYPES, [3, 5, 9, 11]); // no more 'mix'
-  assert.strictEqual(c.typeLabel(3), '3-move');
-  assert.strictEqual(c.typeLabel(11), '11-move');
-  assert.strictEqual(c.typeLabel(7), '7-move'); // imported lengths label too
-}
-{
-  // First run (no config) defaults to every length checked.
-  assert.deepStrictEqual(c.normalizeTypes(undefined), { 3: true, 5: true, 9: true, 11: true });
-  assert.deepStrictEqual(c.normalizeTypes({}), { 3: true, 5: true, 9: true, 11: true });
-  // An empty types map means no explicit selection yet — same default.
-  assert.deepStrictEqual(c.normalizeTypes({ types: {} }), { 3: true, 5: true, 9: true, 11: true });
-  // An empty map with a stray legacy key still honours that key.
-  assert.deepStrictEqual(c.normalizeTypes({ types: {}, type: 9 }), { 3: false, 5: false, 9: true, 11: false });
-  // Legacy radio configs: 'mix' keeps everything, a single length keeps only that one.
-  assert.deepStrictEqual(c.normalizeTypes({ type: 'mix' }), { 3: true, 5: true, 9: true, 11: true });
-  assert.deepStrictEqual(c.normalizeTypes({ type: 3 }), { 3: true, 5: false, 9: false, 11: false });
-  assert.deepStrictEqual(c.normalizeTypes({ type: 11 }), { 3: false, 5: false, 9: false, 11: true });
-  // New checkbox configs are respected.
-  assert.deepStrictEqual(
-    c.normalizeTypes({ types: { 3: true, 5: false, 9: true, 11: false } }),
-    { 3: true, 5: false, 9: true, 11: false });
-  // A partial map leaves unlisted lengths unchecked.
-  assert.deepStrictEqual(c.normalizeTypes({ types: { 9: true } }), { 3: false, 5: false, 9: true, 11: false });
-  // An explicit `types` map wins over a stray legacy `type` key; values coerce to bool.
-  assert.deepStrictEqual(c.normalizeTypes({ types: { 3: 1 }, type: 5 }), { 3: true, 5: false, 9: false, 11: false });
-}
-{
-  const dataFiles = {
-    3: [{ name: 'a3.solutions', size: 1 }],
-    5: [{ name: 'a5.solutions', size: 1 }, { name: 'b5.solutions', size: 1 }],
-    9: [{ name: 'a9.solutions', size: 1 }],
-    11: [{ name: 'a11.solutions', size: 1 }]
+  const files = [
+    { name: 'mate3.solutions', size: 1 },
+    { name: 'mate5.solutions', size: 1 },
+    { name: 'mate9.solutions', size: 1 },
+    { name: 'mate11.solutions', size: 1 },
+    { name: 'sente-mate7.solutions', size: 1 },
+    { name: 'puzzles.csv', size: 1 }
+  ];
+  const allOn = {
+    'mate3.solutions': true, 'mate5.solutions': true, 'mate9.solutions': true,
+    'mate11.solutions': true, 'sente-mate7.solutions': true, 'puzzles.csv': true
   };
-  // Requested lengths come back sorted, first file of each length by default.
+  // First runs (no config) and empty configs enable every pack.
+  assert.deepStrictEqual(c.normalizeFileSelections(undefined, files), allOn);
+  assert.deepStrictEqual(c.normalizeFileSelections({}, files), allOn);
+  // An empty files map is not an explicit selection — legacy keys still apply.
+  assert.deepStrictEqual(c.normalizeFileSelections({ files: {}, type: 3 }, files), {
+    'mate3.solutions': true, 'mate5.solutions': false, 'mate9.solutions': false,
+    'mate11.solutions': false, 'sente-mate7.solutions': false, 'puzzles.csv': false
+  });
+  // Legacy radio configs: 'mix' enables all, a single length only its files.
+  assert.deepStrictEqual(c.normalizeFileSelections({ type: 'mix' }, files), allOn);
+  assert.deepStrictEqual(c.normalizeFileSelections({ type: 3 }, files), {
+    'mate3.solutions': true, 'mate5.solutions': false, 'mate9.solutions': false,
+    'mate11.solutions': false, 'sente-mate7.solutions': false, 'puzzles.csv': false
+  });
+  // Legacy per-length maps apply via the mate length inferred from the name;
+  // lengths not in the old map (7, and uninferrable names) stay disabled.
+  const legacyTypes = c.normalizeFileSelections({ types: { 3: true, 5: false, 9: true, 11: false } }, files);
+  assert.strictEqual(legacyTypes['mate9.solutions'], true);
+  assert.strictEqual(legacyTypes['mate5.solutions'], false);
+  assert.strictEqual(legacyTypes['sente-mate7.solutions'], false);
+  assert.strictEqual(legacyTypes['puzzles.csv'], false);
+  // New per-file maps are respected; unlisted files default to enabled.
+  const fresh = c.normalizeFileSelections({ files: { 'mate3.solutions': true, 'mate5.solutions': false } }, files);
+  assert.strictEqual(fresh['mate5.solutions'], false);
+  assert.strictEqual(fresh['mate9.solutions'], true);
+  assert.strictEqual(fresh['puzzles.csv'], true);
+}
+{
+  const dataFiles = [
+    { name: 'mate9.solutions', size: 1 },
+    { name: 'mate3.solutions', size: 1 },
+    { name: 'sente-mate7.solutions', size: 1 }
+  ];
+  // Requested names come back sorted as file objects.
   assert.deepStrictEqual(
-    c.pickSources(dataFiles, [11, 3, 9], {}),
-    [{ len: 3, file: 'a3.solutions' }, { len: 9, file: 'a9.solutions' }, { len: 11, file: 'a11.solutions' }]);
-  // Per-length picks override the default.
-  assert.deepStrictEqual(
-    c.pickSources(dataFiles, [5, 9], { 5: 'b5.solutions' }),
-    [{ len: 5, file: 'b5.solutions' }, { len: 9, file: 'a9.solutions' }]);
-  // Duplicates collapse to one source per length.
-  assert.deepStrictEqual(
-    c.pickSources(dataFiles, [3, 3, 9], {}),
-    [{ len: 3, file: 'a3.solutions' }, { len: 9, file: 'a9.solutions' }]);
-  // A requested length without a data file is an error, as is a stale per-length pick.
-  assert.throws(() => c.pickSources(dataFiles, [7], {}), /no data file for 7-move problems/);
-  assert.throws(() => c.pickSources(dataFiles, [5], { 5: 'gone.solutions' }), /data file not found/);
+    c.pickSources(dataFiles, ['sente-mate7.solutions', 'mate3.solutions']),
+    [{ name: 'mate3.solutions', size: 1 }, { name: 'sente-mate7.solutions', size: 1 }]);
+  // Duplicates collapse; an unknown file is an error.
+  assert.strictEqual(c.pickSources(dataFiles, ['mate3.solutions', 'mate3.solutions']).length, 1);
+  assert.throws(() => c.pickSources(dataFiles, ['missing.solutions']), /data file not found/);
 }
 
 // --- screen detection ----------------------------------------------------------

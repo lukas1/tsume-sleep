@@ -16,9 +16,9 @@ same code runs in the browser and under Node for tests
 
 Generation flow:
 
-1. `pickProblems(types, count)` — for each selected mate length, stream
+1. `pickProblems(files, count)` — for each selected data file, stream
    `data/<file>` through the device's `/download?path=…` endpoint and
-   reservoir-sample exactly `ceil(count / lengths)` problems per file. Lines
+   reservoir-sample exactly `ceil(count / files)` problems per file. Lines
    are split on `\n`, parsed, and unparseable lines are skipped silently.
 2. `renderToCanvas(canvas, W, H, problem, opts)` — draws one page.
 3. `encodeMonoBmp(rgba, W, H)` — 1-bit BMP, bottom-up, palette 0 = black /

@@ -20,16 +20,6 @@
   const MIN_PACK = 1;
   const MAX_PACK = 100;
 
-  // Mate lengths offered as checkboxes when no data files are loaded yet
-  // (the bundled set). Data files for other odd lengths (mate7, mate13, …)
-  // get their own checkbox as soon as they are in data/.
-  const TYPES = [3, 5, 9, 11];
-  const TYPE_LABEL = { 3: '3-move', 5: '5-move', 9: '9-move', 11: '11-move' };
-
-  function typeLabel(len) {
-    return TYPE_LABEL[len] || len + '-move';
-  }
-
   // Portrait screen sizes of the supported e-paper panels, by key.
   const SCREENS = {
     '480x800': { w: 480, h: 800, hint: 'X4, X4 Pro, X4 Classic, Sticky, Paper Mono, Metalio E-Ink 4, Picco' },
@@ -173,36 +163,41 @@
     return n >= 3 && n <= 13 && n % 2 === 1 ? n : null;
   }
 
-  // Normalize the problem-type selection from a config object. New configs
-  // store `types: {len: checked}`; configs written by the old radio UI
-  // stored a single `type` ('mix' or one length). First runs, an empty map
-  // and legacy 'mix' select every offered length.
-  function normalizeTypes(config) {
+  // Derive the per-file enablement from a config object. New configs store
+  // `files: {name: enabled}`; legacy configs stored a mate-length map
+  // `types` or a single `type` ('mix' or one length), applied via the mate
+  // length inferred from the file name. First runs, an empty map, legacy
+  // 'mix' and files with no stored selection default to enabled.
+  function normalizeFileSelections(config, files) {
     const out = {};
-    const t = config && typeof config.types === 'object' && config.types !== null ? config.types : null;
-    if (t && Object.keys(t).length > 0) {
-      for (const len of TYPES) out[len] = !!t[len];
+    const raw = config && typeof config.files === 'object' && config.files !== null ? config.files : null;
+    const map = raw && Object.keys(raw).length > 0 ? raw : null;
+    if (map) {
+      for (const f of files) out[f.name] = map[f.name] === undefined ? true : !!map[f.name];
     } else {
-      const legacy = config && config.type !== undefined ? config.type : 'mix';
-      for (const len of TYPES) out[len] = legacy === 'mix' || String(legacy) === String(len);
+      const legacyTypes = config && typeof config.types === 'object' && config.types !== null && Object.keys(config.types).length > 0
+        ? config.types : null;
+      const legacyType = legacyTypes ? null : (config && config.type !== undefined ? config.type : 'mix');
+      for (const f of files) {
+        const len = inferMateLength(f.name);
+        out[f.name] = legacyTypes
+          ? !!legacyTypes[len]
+          : (legacyType === 'mix' || (len !== null && String(legacyType) === String(len)));
+      }
     }
     return out;
   }
 
-  // Resolve a list of mate lengths to their data files: sorted [{len, file}].
-  // `dataFiles` maps length -> [{name, size}]; `perFile` maps length -> the
-  // file the user picked for it. Throws when a requested length has no data.
-  function pickSources(dataFiles, types, perFile) {
-    perFile = perFile || {};
+  // Resolve a list of data file names to sorted [{name, size}]; throws when a
+  // requested file is not in the data folder.
+  function pickSources(dataFiles, names) {
     const out = [];
-    for (const len of Array.from(new Set(types))) {
-      const list = dataFiles[len];
-      if (!list || list.length === 0) throw new Error('no data file for ' + typeLabel(len) + ' problems (data/*.solutions)');
-      const file = perFile[len] || list[0].name;
-      if (!list.some((f) => f.name === file)) throw new Error('data file not found: ' + file);
-      out.push({ len: len, file: file });
+    for (const name of Array.from(new Set(names))) {
+      const f = dataFiles.find((d) => d.name === name);
+      if (!f) throw new Error('data file not found: ' + name);
+      out.push(f);
     }
-    out.sort((a, b) => a.len - b.len);
+    out.sort((a, b) => a.name.localeCompare(b.name));
     return out;
   }
 
@@ -558,8 +553,6 @@
     SLEEP_DIR: SLEEP_DIR,
     MIN_PACK: MIN_PACK,
     MAX_PACK: MAX_PACK,
-    TYPES: TYPES,
-    TYPE_LABEL: TYPE_LABEL,
     SCREENS: SCREENS,
     DEFAULT_SCREEN: DEFAULT_SCREEN,
     KANJI: KANJI,
@@ -570,8 +563,7 @@
     parseMoves: parseMoves,
     parseLine: parseLine,
     inferMateLength: inferMateLength,
-    typeLabel: typeLabel,
-    normalizeTypes: normalizeTypes,
+    normalizeFileSelections: normalizeFileSelections,
     pickSources: pickSources,
     packFileName: packFileName,
     clampPackSize: clampPackSize,
@@ -601,15 +593,14 @@
       device: null,
       busy: false,
       config: {
-        // len -> checked; normalized in loadConfig, all checked by default
-        types: {},
+        // file name -> enabled; normalized at startup, all enabled by default
+        files: {},
         packSize: 20,
         screen: 'auto',
-        showSolution: true,
-        dataFiles: {}
+        showSolution: true
       },
-      // length -> [{name, size}]
-      dataFiles: {},
+      // [{name, size}] — every .solutions/.csv file in data/
+      dataFiles: [],
       sleepBmp: false
     };
 
@@ -680,16 +671,14 @@
     }
     async function refreshDataFiles() {
       const files = await listDir(api.dir + '/data');
-      const byLength = {};
+      const list = [];
       for (const f of files) {
         if (f.isDirectory) continue;
         if (!/\.(solutions|csv)$/i.test(f.name)) continue;
-        const len = inferMateLength(f.name);
-        if (!len) continue;
-        (byLength[len] = byLength[len] || []).push({ name: f.name, size: f.size || 0 });
+        list.push({ name: f.name, size: f.size || 0 });
       }
-      for (const len in byLength) byLength[len].sort((a, b) => a.name.localeCompare(b.name));
-      state.dataFiles = byLength;
+      list.sort((a, b) => a.name.localeCompare(b.name));
+      state.dataFiles = list;
     }
 
     // --- config persistence ---------------------------------------------------
@@ -698,8 +687,6 @@
         const r = await fetch(api.pluginFile('config.json'));
         if (r.ok) Object.assign(state.config, JSON.parse(await r.text()));
       } catch (e) { /* first run */ }
-      state.config.types = normalizeTypes(state.config);
-      delete state.config.type; // legacy radio setting
     }
     function saveConfig() {
       try {
@@ -743,17 +730,17 @@
       return n;
     }
 
-    // types: list of mate lengths to include; returns the problems to render.
-    async function pickProblems(types, count, onProgress) {
-      types = (types || []).map(Number).filter((t) => t >= 1);
-      if (types.length === 0) throw new Error('no problem types selected — tick at least one problem type');
-      const available = pickSources(state.dataFiles, types, state.config.dataFiles);
+    // files: list of data file names to include; returns the problems to render.
+    async function pickProblems(files, count, onProgress) {
+      files = (files || []).filter((n) => typeof n === 'string' && n.length > 0);
+      if (files.length === 0) throw new Error('no problem packs selected — tick at least one pack');
+      const available = pickSources(state.dataFiles, files);
       const per = Math.ceil(count / available.length);
       const problems = [];
       for (const a of available) {
-        onProgress({ file: a.file, received: 0, totalBytes: 0, problems: 0, phase: 'reading ' + a.file });
-        const got = await sampleProblems(dataUrl(a.file), per, (p) => {
-          onProgress(Object.assign({ file: a.file }, p, { phase: 'reading ' + a.file }));
+        onProgress({ file: a.name, received: 0, totalBytes: 0, problems: 0, phase: 'reading ' + a.name });
+        const got = await sampleProblems(dataUrl(a.name), per, (p) => {
+          onProgress(Object.assign({ file: a.name }, p, { phase: 'reading ' + a.name }));
         });
         problems.push.apply(problems, got);
       }
@@ -762,14 +749,14 @@
       return problems;
     }
 
-    async function generate(types, count, onProgress, onImage) {
+    async function generate(files, count, onProgress, onImage) {
       count = clampPackSize(count);
       state.busy = true;
       try {
         await ensureSleepDir();
         const removed = await cleanPack(count);
         if (removed > 0) onProgress({ phase: 'removed ' + removed + ' old images' });
-        const problems = await pickProblems(types, count, onProgress);
+        const problems = await pickProblems(files, count, onProgress);
         const screen = chosenScreen();
         const canvas = document.createElement('canvas');
         for (let i = 0; i < problems.length; i++) {
@@ -786,17 +773,15 @@
       }
     }
 
-    function checkedTypes() {
-      return Object.keys(state.config.types).map(Number)
-        .sort((a, b) => a - b)
-        .filter((l) => state.config.types[l]);
+    function checkedFiles() {
+      return state.dataFiles.map((f) => f.name).filter((n) => state.config.files[n]);
     }
 
     async function generatePack() {
       if (state.busy) return;
-      const types = checkedTypes();
-      if (types.length === 0) {
-        err('Tick at least one problem type.');
+      const files = checkedFiles();
+      if (files.length === 0) {
+        err('Tick at least one problem pack.');
         return;
       }
       state.busy = true;
@@ -804,7 +789,7 @@
       statusLine.style.color = '';
       const count = clampPackSize(state.config.packSize);
       try {
-        const problems = await generate(types, count, (p) => {
+        const problems = await generate(files, count, (p) => {
           if (p && p.phase) {
             let msg = p.phase;
             if (p.totalBytes) msg += ' — ' + (p.received / 1048576).toFixed(1) + ' MB / ' + (p.totalBytes / 1048576).toFixed(1) + ' MB, ' + p.problems + ' problems read';
@@ -859,16 +844,21 @@
 
     // --- job queue actions (POST /api/plugin-jobs) --------------------------------
     api.registerAction('fill', function (args) {
-      let types = null;
-      if (args && Array.isArray(args.types)) {
-        types = args.types.map(Number).filter((t) => t >= 3 && t <= 13 && t % 2 === 1);
-      } else if (args && args.type != null) {
-        const t = Number(args.type);
-        if (t >= 3 && t <= 13 && t % 2 === 1) types = [t]; // legacy single length
+      let files = null;
+      if (args && Array.isArray(args.files)) {
+        files = args.files.map(String).filter((n) => n.length > 0);
+      } else if (args && (Array.isArray(args.types) || args.type != null)) {
+        // Legacy mate-length selection: every file whose inferred length matches.
+        const lens = (Array.isArray(args.types) ? args.types : [args.type]).map(Number)
+          .filter((t) => t >= 3 && t <= 13 && t % 2 === 1);
+        files = state.dataFiles.map((f) => f.name).filter((n) => {
+          const len = inferMateLength(n);
+          return len !== null && lens.indexOf(len) !== -1;
+        });
       }
-      if (!types || types.length === 0) types = checkedTypes();
+      if (!files || files.length === 0) files = checkedFiles();
       const count = clampPackSize(args && args.count != null ? args.count : state.config.packSize);
-      return generate(types, count, function () { /* no progress UI needed */ }).then(function (problems) {
+      return generate(files, count, function () { /* no progress UI needed */ }).then(function (problems) {
         return { written: problems.length };
       });
     });
@@ -877,30 +867,32 @@
     });
 
     // --- UI ------------------------------------------------------------------------
-    const typeCheckboxes = {};
-    function typeCheckbox(len) {
-      // A length not stored in the config yet (e.g. a newly imported data
-      // file) is checked by default.
-      const checked = state.config.types[len] === undefined ? true : !!state.config.types[len];
-      state.config.types[len] = checked;
+    const fileCheckboxes = {};
+    function fileCheckbox(f) {
+      // A file with no stored selection yet (e.g. a freshly imported pack)
+      // is enabled by default.
+      const checked = state.config.files[f.name] === undefined ? true : !!state.config.files[f.name];
+      state.config.files[f.name] = checked;
       const cb = el('input', { type: 'checkbox' }, null);
       cb.checked = checked;
       cb.addEventListener('change', function () {
-        state.config.types[len] = cb.checked;
+        state.config.files[f.name] = cb.checked;
         saveConfig();
       });
-      typeCheckboxes[len] = cb;
-      return el('label', { style: 'margin-right:12px' }, [cb, ' ' + typeLabel(len) + ' problems']);
+      fileCheckboxes[f.name] = cb;
+      return el('label', { style: 'margin-right:12px' }, [cb, ' ' + f.name.replace(/\.(solutions|csv)$/i, '')]);
     }
 
-    const typeRow = el('p', {}, null);
-    // One checkbox per mate length with a data file; falls back to the
-    // bundled set until the data listing has loaded.
-    function rebuildTypeCheckboxes() {
-      typeRow.replaceChildren();
-      for (const k in typeCheckboxes) delete typeCheckboxes[k];
-      const lens = Object.keys(state.dataFiles).map(Number).sort((a, b) => a - b);
-      for (const len of (lens.length > 0 ? lens : TYPES)) typeRow.appendChild(typeCheckbox(len));
+    const fileRow = el('p', {}, null);
+    // One checkbox per data file in data/, named after the file.
+    function rebuildFileCheckboxes() {
+      fileRow.replaceChildren();
+      for (const k in fileCheckboxes) delete fileCheckboxes[k];
+      if (state.dataFiles.length === 0) {
+        fileRow.appendChild('No problem packs found. Put .solutions files into the data/ subfolder of this plugin (see the readme) or import one below.');
+        return;
+      }
+      for (const f of state.dataFiles) fileRow.appendChild(fileCheckbox(f));
     }
 
     const packInput = el('input', { type: 'number', min: String(MIN_PACK), max: String(MAX_PACK), style: 'width:5em' }, null);
@@ -927,39 +919,6 @@
       saveConfig();
     });
 
-    const dataSelects = {};
-    const dataTable = el('table', { style: 'border-collapse:collapse' }, null);
-    function rebuildDataSelects() {
-      dataTable.replaceChildren();
-      for (const k in dataSelects) delete dataSelects[k];
-      const lengths = Object.keys(state.dataFiles).map(Number).sort((a, b) => a - b);
-      if (lengths.length === 0) {
-        dataTable.appendChild(el('tr', null, [el('td', { text: 'No data files found. Put .solutions files into the data/ subfolder of this plugin (see the readme).' }, null)]));
-        return;
-      }
-      for (const len of lengths) {
-        const files = state.dataFiles[len];
-        const sel = el('select', null, null);
-        const current = state.config.dataFiles[len] || files[0].name;
-        for (const f of files) {
-          sel.appendChild(el('option', { value: f.name, text: f.name + '  (' + (f.size / 1048576).toFixed(1) + ' MB)' }, null));
-        }
-        sel.value = current;
-        if (sel.value !== current) sel.value = files[0].name;
-        (function (length) {
-          sel.addEventListener('change', function () {
-            state.config.dataFiles[length] = sel.value;
-            saveConfig();
-          });
-        })(len);
-        dataSelects[len] = sel;
-        dataTable.appendChild(el('tr', null, [
-          el('td', { text: typeLabel(len) + ':', style: 'padding:2px 12px 2px 0; white-space:nowrap' }, null),
-          el('td', { style: 'padding:2px 0' }, [sel])
-        ]));
-      }
-    }
-
     const urlInput = el('input', { type: 'url', placeholder: 'https://…/sente-mate3.solutions', style: 'width:24em' }, null);
     const urlButton = button('Download to data/', function () {
       const url = urlInput.value.trim();
@@ -979,8 +938,7 @@
           return refreshDataFiles();
         })
         .then(function () {
-          rebuildTypeCheckboxes();
-          rebuildDataSelects();
+          rebuildFileCheckboxes();
           saveConfig();
         })
         .catch(function (e) {
@@ -1011,7 +969,7 @@
       el('i', { text: 'upside down' }, null),
       ' at the bottom — flip the device over to read it. Images go to /sleep/, which the reader cycles through as the Custom sleep screen.'
     ], null));
-    container.appendChild(typeRow);
+    container.appendChild(fileRow);
     container.appendChild(el('p', {}, [
       'Pack size: ', packInput, '  (1–' + MAX_PACK + ' images)'
     ], null));
@@ -1019,8 +977,6 @@
       el('label', null, [showSolutionChk, ' show solution (upside down)'])
     ], null));
     container.appendChild(el('p', {}, [el('label', null, ['Screen: ', screenSelect])], null));
-    container.appendChild(el('p', { text: 'Data files (data/ in this plugin folder):' }, null));
-    container.appendChild(dataTable);
     container.appendChild(el('p', { style: 'margin-top:8px' }, [
       'Import data: ', urlInput, ' ', urlButton
     ], null));
@@ -1044,14 +1000,18 @@
           );
         }
       } catch (e) { /* offline preview */ }
+      packInput.value = String(state.config.packSize);
       screenSelect.value = state.config.screen || 'auto';
       try {
         await refreshDataFiles();
+        state.config.files = normalizeFileSelections(state.config, state.dataFiles);
+        delete state.config.types; // legacy per-length selection
+        delete state.config.type; // legacy radio setting
+        delete state.config.dataFiles; // legacy per-length file picks
       } catch (e) {
         err('Could not list data files: ' + (e && e.message || e));
       }
-      rebuildTypeCheckboxes();
-      rebuildDataSelects();
+      rebuildFileCheckboxes();
       try {
         const rootFiles = await listDir('/');
         state.sleepBmp = rootFiles.some((f) => f.name === 'sleep.bmp');
