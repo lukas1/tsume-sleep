@@ -3,7 +3,7 @@
   "title": "tsume shogi sleep screen",
   "description": "random tsumeshogi problems as sleep screen images, solution printed upside down",
   "author": "lukas",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "mount": "settings",
   "compatibility": {
     "firmware_family": ["crosspoint"],

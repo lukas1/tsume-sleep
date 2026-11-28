@@ -1,5 +1,6 @@
-// node test/test.js — checks SFEN/PSN parsing, data-file sampling, the BMP
-// encoder, screen detection and validates every line of the bundled data.
+// node test/test.js — checks SFEN/PSN parsing, problem-type selection, data-file
+// sampling, the BMP encoder, screen detection and validates every line of the
+// bundled data.
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
@@ -84,6 +85,59 @@ assert.strictEqual(c.clampPackSize(101), 100);
 assert.strictEqual(c.clampPackSize(0), 1);
 assert.strictEqual(c.clampPackSize('abc'), 1);
 assert.strictEqual(c.clampPackSize(50), 50);
+
+// --- problem-type selection (checkbox model) ----------------------------------
+
+{
+  assert.deepStrictEqual(c.TYPES, [3, 5, 9, 11]); // no more 'mix'
+  assert.strictEqual(c.typeLabel(3), '3-move');
+  assert.strictEqual(c.typeLabel(11), '11-move');
+  assert.strictEqual(c.typeLabel(7), '7-move'); // imported lengths label too
+}
+{
+  // First run (no config) defaults to every length checked.
+  assert.deepStrictEqual(c.normalizeTypes(undefined), { 3: true, 5: true, 9: true, 11: true });
+  assert.deepStrictEqual(c.normalizeTypes({}), { 3: true, 5: true, 9: true, 11: true });
+  // An empty types map means no explicit selection yet — same default.
+  assert.deepStrictEqual(c.normalizeTypes({ types: {} }), { 3: true, 5: true, 9: true, 11: true });
+  // An empty map with a stray legacy key still honours that key.
+  assert.deepStrictEqual(c.normalizeTypes({ types: {}, type: 9 }), { 3: false, 5: false, 9: true, 11: false });
+  // Legacy radio configs: 'mix' keeps everything, a single length keeps only that one.
+  assert.deepStrictEqual(c.normalizeTypes({ type: 'mix' }), { 3: true, 5: true, 9: true, 11: true });
+  assert.deepStrictEqual(c.normalizeTypes({ type: 3 }), { 3: true, 5: false, 9: false, 11: false });
+  assert.deepStrictEqual(c.normalizeTypes({ type: 11 }), { 3: false, 5: false, 9: false, 11: true });
+  // New checkbox configs are respected.
+  assert.deepStrictEqual(
+    c.normalizeTypes({ types: { 3: true, 5: false, 9: true, 11: false } }),
+    { 3: true, 5: false, 9: true, 11: false });
+  // A partial map leaves unlisted lengths unchecked.
+  assert.deepStrictEqual(c.normalizeTypes({ types: { 9: true } }), { 3: false, 5: false, 9: true, 11: false });
+  // An explicit `types` map wins over a stray legacy `type` key; values coerce to bool.
+  assert.deepStrictEqual(c.normalizeTypes({ types: { 3: 1 }, type: 5 }), { 3: true, 5: false, 9: false, 11: false });
+}
+{
+  const dataFiles = {
+    3: [{ name: 'a3.solutions', size: 1 }],
+    5: [{ name: 'a5.solutions', size: 1 }, { name: 'b5.solutions', size: 1 }],
+    9: [{ name: 'a9.solutions', size: 1 }],
+    11: [{ name: 'a11.solutions', size: 1 }]
+  };
+  // Requested lengths come back sorted, first file of each length by default.
+  assert.deepStrictEqual(
+    c.pickSources(dataFiles, [11, 3, 9], {}),
+    [{ len: 3, file: 'a3.solutions' }, { len: 9, file: 'a9.solutions' }, { len: 11, file: 'a11.solutions' }]);
+  // Per-length picks override the default.
+  assert.deepStrictEqual(
+    c.pickSources(dataFiles, [5, 9], { 5: 'b5.solutions' }),
+    [{ len: 5, file: 'b5.solutions' }, { len: 9, file: 'a9.solutions' }]);
+  // Duplicates collapse to one source per length.
+  assert.deepStrictEqual(
+    c.pickSources(dataFiles, [3, 3, 9], {}),
+    [{ len: 3, file: 'a3.solutions' }, { len: 9, file: 'a9.solutions' }]);
+  // A requested length without a data file is an error, as is a stale per-length pick.
+  assert.throws(() => c.pickSources(dataFiles, [7], {}), /no data file for 7-move problems/);
+  assert.throws(() => c.pickSources(dataFiles, [5], { 5: 'gone.solutions' }), /data file not found/);
+}
 
 // --- screen detection ----------------------------------------------------------
 

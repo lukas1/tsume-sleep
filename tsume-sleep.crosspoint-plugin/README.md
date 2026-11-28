@@ -22,7 +22,9 @@ that folder in the reader's web file manager and upload the files into it.
 
 1. Open the reader's web UI (e.g. `http://10.11.99.1/`) and go to
    **Settings → tsume shogi sleep screen**.
-2. Pick the puzzle type: mate in **3**, **5**, **9**, **11**, or **Mix**.
+2. Tick the problem types to include: mate in **3**, **5**, **9** and
+   **11** are checked by default — any combination works (an imported mate
+   length such as mate7 gets its own checkbox).
 3. Set the **pack size** (1–100 images; default 20).
 4. Press **Generate pack**. The first run streams the data files and takes a
    minute or two; afterwards generation is instant from the bundled samples.
@@ -76,7 +78,7 @@ correctly.
 
 | Option | Meaning |
 | --- | --- |
-| Type | `3` / `5` / `9` / `11` / `Mix` — which mate lengths to draw from |
+| Problem types | one checkbox per mate length with a data file — tick any combination (all checked by default) |
 | Pack size | 1–100 images per pack |
 | Show solution | omit the upside-down solution line (puzzle-only screens) |
 | Screen | auto-detect, or force 480x800 / 528x792 / 552x768 / 684x1216 |
@@ -87,8 +89,9 @@ correctly.
 The plugin registers two actions for the CrossPoint job queue
 (`POST /api/plugin-jobs`):
 
-- `{"plugin":"tsume-sleep","action":"fill","type":5,"count":20}` — generate a
-  pack (defaults come from the page settings).
+- `{"plugin":"tsume-sleep","action":"fill","types":[3,9],"count":20}` —
+  generate a pack from the given mate lengths. `"type":5` (single length)
+  still works, and without either the page's checkbox selection is used.
 - `{"plugin":"tsume-sleep","action":"clean"}` — delete the pack.
 
 ## Development

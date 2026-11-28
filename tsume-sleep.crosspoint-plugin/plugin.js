@@ -20,10 +20,15 @@
   const MIN_PACK = 1;
   const MAX_PACK = 100;
 
-  // Mate lengths the UI offers, in display order. Data files for other odd
-  // lengths (mate5…mate13) are picked up for "Mix" when present.
-  const TYPES = [3, 5, 9, 11, 'mix'];
-  const TYPE_LABEL = { 3: '3-move', 5: '5-move', 9: '9-move', 11: '11-move', mix: 'Mix' };
+  // Mate lengths offered as checkboxes when no data files are loaded yet
+  // (the bundled set). Data files for other odd lengths (mate7, mate13, …)
+  // get their own checkbox as soon as they are in data/.
+  const TYPES = [3, 5, 9, 11];
+  const TYPE_LABEL = { 3: '3-move', 5: '5-move', 9: '9-move', 11: '11-move' };
+
+  function typeLabel(len) {
+    return TYPE_LABEL[len] || len + '-move';
+  }
 
   // Portrait screen sizes of the supported e-paper panels, by key.
   const SCREENS = {
@@ -166,6 +171,39 @@
     if (!m) return null;
     const n = Number(m[1]);
     return n >= 3 && n <= 13 && n % 2 === 1 ? n : null;
+  }
+
+  // Normalize the problem-type selection from a config object. New configs
+  // store `types: {len: checked}`; configs written by the old radio UI
+  // stored a single `type` ('mix' or one length). First runs, an empty map
+  // and legacy 'mix' select every offered length.
+  function normalizeTypes(config) {
+    const out = {};
+    const t = config && typeof config.types === 'object' && config.types !== null ? config.types : null;
+    if (t && Object.keys(t).length > 0) {
+      for (const len of TYPES) out[len] = !!t[len];
+    } else {
+      const legacy = config && config.type !== undefined ? config.type : 'mix';
+      for (const len of TYPES) out[len] = legacy === 'mix' || String(legacy) === String(len);
+    }
+    return out;
+  }
+
+  // Resolve a list of mate lengths to their data files: sorted [{len, file}].
+  // `dataFiles` maps length -> [{name, size}]; `perFile` maps length -> the
+  // file the user picked for it. Throws when a requested length has no data.
+  function pickSources(dataFiles, types, perFile) {
+    perFile = perFile || {};
+    const out = [];
+    for (const len of Array.from(new Set(types))) {
+      const list = dataFiles[len];
+      if (!list || list.length === 0) throw new Error('no data file for ' + typeLabel(len) + ' problems (data/*.solutions)');
+      const file = perFile[len] || list[0].name;
+      if (!list.some((f) => f.name === file)) throw new Error('data file not found: ' + file);
+      out.push({ len: len, file: file });
+    }
+    out.sort((a, b) => a.len - b.len);
+    return out;
   }
 
   function packFileName(i) {
@@ -532,6 +570,9 @@
     parseMoves: parseMoves,
     parseLine: parseLine,
     inferMateLength: inferMateLength,
+    typeLabel: typeLabel,
+    normalizeTypes: normalizeTypes,
+    pickSources: pickSources,
     packFileName: packFileName,
     clampPackSize: clampPackSize,
     makeReservoir: makeReservoir,
@@ -560,7 +601,8 @@
       device: null,
       busy: false,
       config: {
-        type: 'mix',
+        // len -> checked; normalized in loadConfig, all checked by default
+        types: {},
         packSize: 20,
         screen: 'auto',
         showSolution: true,
@@ -656,6 +698,8 @@
         const r = await fetch(api.pluginFile('config.json'));
         if (r.ok) Object.assign(state.config, JSON.parse(await r.text()));
       } catch (e) { /* first run */ }
+      state.config.types = normalizeTypes(state.config);
+      delete state.config.type; // legacy radio setting
     }
     function saveConfig() {
       try {
@@ -699,24 +743,11 @@
       return n;
     }
 
-    // type: 3|5|9|11|'mix'; returns the problems to render.
-    async function pickProblems(type, count, onProgress) {
-      const available = [];
-      if (type === 'mix') {
-        for (const len in state.dataFiles) {
-          const file = state.config.dataFiles[len] || state.dataFiles[len][0].name;
-          if (state.dataFiles[len].some((f) => f.name === file)) {
-            available.push({ len: Number(len), file: file });
-          }
-        }
-      } else {
-        const list = state.dataFiles[type];
-        if (!list || list.length === 0) throw new Error('no data file for ' + TYPE_LABEL[type] + ' problems (data/*.solutions)');
-        const file = state.config.dataFiles[type] || list[0].name;
-        if (!list.some((f) => f.name === file)) throw new Error('data file not found: ' + file);
-        available.push({ len: type, file: file });
-      }
-      available.sort((a, b) => a.len - b.len);
+    // types: list of mate lengths to include; returns the problems to render.
+    async function pickProblems(types, count, onProgress) {
+      types = (types || []).map(Number).filter((t) => t >= 1);
+      if (types.length === 0) throw new Error('no problem types selected — tick at least one problem type');
+      const available = pickSources(state.dataFiles, types, state.config.dataFiles);
       const per = Math.ceil(count / available.length);
       const problems = [];
       for (const a of available) {
@@ -731,14 +762,14 @@
       return problems;
     }
 
-    async function generate(type, count, onProgress, onImage) {
+    async function generate(types, count, onProgress, onImage) {
       count = clampPackSize(count);
       state.busy = true;
       try {
         await ensureSleepDir();
         const removed = await cleanPack(count);
         if (removed > 0) onProgress({ phase: 'removed ' + removed + ' old images' });
-        const problems = await pickProblems(type, count, onProgress);
+        const problems = await pickProblems(types, count, onProgress);
         const screen = chosenScreen();
         const canvas = document.createElement('canvas');
         for (let i = 0; i < problems.length; i++) {
@@ -755,15 +786,25 @@
       }
     }
 
+    function checkedTypes() {
+      return Object.keys(state.config.types).map(Number)
+        .sort((a, b) => a - b)
+        .filter((l) => state.config.types[l]);
+    }
+
     async function generatePack() {
       if (state.busy) return;
+      const types = checkedTypes();
+      if (types.length === 0) {
+        err('Tick at least one problem type.');
+        return;
+      }
       state.busy = true;
       statusLine.textContent = '';
       statusLine.style.color = '';
-      const type = state.config.type;
       const count = clampPackSize(state.config.packSize);
       try {
-        const problems = await generate(type, count, (p) => {
+        const problems = await generate(types, count, (p) => {
           if (p && p.phase) {
             let msg = p.phase;
             if (p.totalBytes) msg += ' — ' + (p.received / 1048576).toFixed(1) + ' MB / ' + (p.totalBytes / 1048576).toFixed(1) + ' MB, ' + p.problems + ' problems read';
@@ -818,9 +859,16 @@
 
     // --- job queue actions (POST /api/plugin-jobs) --------------------------------
     api.registerAction('fill', function (args) {
-      const type = args && TYPES.indexOf(args.type) !== -1 ? args.type : state.config.type;
+      let types = null;
+      if (args && Array.isArray(args.types)) {
+        types = args.types.map(Number).filter((t) => t >= 3 && t <= 13 && t % 2 === 1);
+      } else if (args && args.type != null) {
+        const t = Number(args.type);
+        if (t >= 3 && t <= 13 && t % 2 === 1) types = [t]; // legacy single length
+      }
+      if (!types || types.length === 0) types = checkedTypes();
       const count = clampPackSize(args && args.count != null ? args.count : state.config.packSize);
-      return generate(type, count, function () { /* no progress UI needed */ }).then(function (problems) {
+      return generate(types, count, function () { /* no progress UI needed */ }).then(function (problems) {
         return { written: problems.length };
       });
     });
@@ -829,20 +877,31 @@
     });
 
     // --- UI ------------------------------------------------------------------------
-    const radioGroup = {};
-    function radio(type) {
-      const r = el('input', { type: 'radio', name: 'tsm-type' }, null);
-      r.value = String(type);
-      if (String(state.config.type) === String(type)) r.checked = true;
-      r.addEventListener('change', function () {
-        state.config.type = type === 'mix' ? 'mix' : Number(type);
+    const typeCheckboxes = {};
+    function typeCheckbox(len) {
+      // A length not stored in the config yet (e.g. a newly imported data
+      // file) is checked by default.
+      const checked = state.config.types[len] === undefined ? true : !!state.config.types[len];
+      state.config.types[len] = checked;
+      const cb = el('input', { type: 'checkbox' }, null);
+      cb.checked = checked;
+      cb.addEventListener('change', function () {
+        state.config.types[len] = cb.checked;
         saveConfig();
       });
-      radioGroup[type] = r;
-      return el('label', { style: 'margin-right:12px' }, [r, ' ' + (type === 'mix' ? 'Mix (all available)' : TYPE_LABEL[type] + ' problems')]);
+      typeCheckboxes[len] = cb;
+      return el('label', { style: 'margin-right:12px' }, [cb, ' ' + typeLabel(len) + ' problems']);
     }
 
-    const typeRow = el('p', {}, TYPES.map(radio));
+    const typeRow = el('p', {}, null);
+    // One checkbox per mate length with a data file; falls back to the
+    // bundled set until the data listing has loaded.
+    function rebuildTypeCheckboxes() {
+      typeRow.replaceChildren();
+      for (const k in typeCheckboxes) delete typeCheckboxes[k];
+      const lens = Object.keys(state.dataFiles).map(Number).sort((a, b) => a - b);
+      for (const len of (lens.length > 0 ? lens : TYPES)) typeRow.appendChild(typeCheckbox(len));
+    }
 
     const packInput = el('input', { type: 'number', min: String(MIN_PACK), max: String(MAX_PACK), style: 'width:5em' }, null);
     packInput.value = String(state.config.packSize);
@@ -895,7 +954,7 @@
         })(len);
         dataSelects[len] = sel;
         dataTable.appendChild(el('tr', null, [
-          el('td', { text: TYPE_LABEL[len] + ':', style: 'padding:2px 12px 2px 0; white-space:nowrap' }, null),
+          el('td', { text: typeLabel(len) + ':', style: 'padding:2px 12px 2px 0; white-space:nowrap' }, null),
           el('td', { style: 'padding:2px 0' }, [sel])
         ]));
       }
@@ -920,6 +979,7 @@
           return refreshDataFiles();
         })
         .then(function () {
+          rebuildTypeCheckboxes();
           rebuildDataSelects();
           saveConfig();
         })
@@ -973,7 +1033,6 @@
     // --- startup -----------------------------------------------------------------
     (async function init() {
       await loadConfig();
-      if (!state.config.type || TYPES.indexOf(state.config.type) === -1) state.config.type = 'mix';
       state.config.packSize = clampPackSize(state.config.packSize);
       try {
         const status = await getStatus();
@@ -986,12 +1045,12 @@
         }
       } catch (e) { /* offline preview */ }
       screenSelect.value = state.config.screen || 'auto';
-      radioGroup[state.config.type === 'mix' ? 'mix' : state.config.type].checked = true;
       try {
         await refreshDataFiles();
       } catch (e) {
         err('Could not list data files: ' + (e && e.message || e));
       }
+      rebuildTypeCheckboxes();
       rebuildDataSelects();
       try {
         const rootFiles = await listDir('/');

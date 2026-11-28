@@ -16,7 +16,7 @@ same code runs in the browser and under Node for tests
 
 Generation flow:
 
-1. `pickProblems(type, count)` — for each required mate length, stream
+1. `pickProblems(types, count)` — for each selected mate length, stream
    `data/<file>` through the device's `/download?path=…` endpoint and
    reservoir-sample exactly `ceil(count / lengths)` problems per file. Lines
    are split on `\n`, parsed, and unparseable lines are skipped silently.
