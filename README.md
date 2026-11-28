@@ -46,6 +46,21 @@ The puzzle data is sampled from the tsume-generator project's
 2500 deterministic samples per mate length are bundled in
 `tsume-sleep.crosspoint-plugin/data/`.
 
+## Custom problem packs
+
+The plugin supports custom tsume shogi packs: every `.solutions` file in the
+plugin's `data/` folder becomes a checkbox on the plugin page, so you can add
+and mix in your own collections — imported by URL or uploaded as a local
+file.
+
+Have a collection in another form — a PDF problem book, a web page, a
+spreadsheet, KIF or some other move notation? Give an AI agent the link to
+this repository and ask it to convert your collection into the plugin's
+`.solutions` format. The format is specified in the
+[plugin README](tsume-sleep.crosspoint-plugin/README.md#data-files), with
+full details in
+[`DETAILS.md`](tsume-sleep.crosspoint-plugin/DETAILS.md).
+
 ## Credits
 
 The problem dataset was originally published by Motohiro Isozaki (yaneurao)
