@@ -45,3 +45,9 @@ The puzzle data is sampled from the tsume-generator project's
 `sente-mateN.solutions` output (SFEN + PSN solutions, one problem per line);
 2500 deterministic samples per mate length are bundled in
 `tsume-sleep.crosspoint-plugin/data/`.
+
+## Credits
+
+The problem dataset was originally published by Motohiro Isozaki (yaneurao)
+on his official blog:
+[https://yaneuraou.yaneu.com/2020/12/25/christmas-present/](https://yaneuraou.yaneu.com/2020/12/25/christmas-present/)
