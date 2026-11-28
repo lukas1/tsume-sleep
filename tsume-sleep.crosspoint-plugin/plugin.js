@@ -188,6 +188,11 @@
     return out;
   }
 
+  // Data files the plugin picks up from data/ (imported or bundled).
+  function isValidDataFileName(name) {
+    return /\.(solutions|csv)$/i.test(String(name));
+  }
+
   // Natural file order: numeric parts compare numerically, so "mate3"
   // sorts before "mate11"; other names follow alphabetically.
   function fileOrder(a, b) {
@@ -569,6 +574,7 @@
     parseMoves: parseMoves,
     parseLine: parseLine,
     inferMateLength: inferMateLength,
+    isValidDataFileName: isValidDataFileName,
     normalizeFileSelections: normalizeFileSelections,
     pickSources: pickSources,
     packFileName: packFileName,
@@ -680,7 +686,7 @@
       const list = [];
       for (const f of files) {
         if (f.isDirectory) continue;
-        if (!/\.(solutions|csv)$/i.test(f.name)) continue;
+        if (!isValidDataFileName(f.name)) continue;
         list.push({ name: f.name, size: f.size || 0 });
       }
       list.sort(fileOrder);
@@ -925,6 +931,21 @@
       saveConfig();
     });
 
+    // --- data import (URL download or local file upload) -----------------
+    // The firmware caps one /api/plugin-fs upload at 256 KB; larger files
+    // must come through fetchToSd (URL import), which resumes in segments.
+    const MAX_LOCAL_UPLOAD = 256 * 1024;
+
+    function dataNameFrom(name) {
+      return (name || 'import.solutions').replace(/[^A-Za-z0-9._-]/g, '_');
+    }
+    async function afterDataImport(name) {
+      ok('Saved data/' + name + '.');
+      await refreshDataFiles();
+      rebuildFileCheckboxes();
+      saveConfig();
+    }
+
     const urlInput = el('input', { type: 'url', placeholder: 'https://…/sente-mate3.solutions', style: 'width:24em' }, null);
     const urlButton = button('Download to data/', function () {
       const url = urlInput.value.trim();
@@ -935,21 +956,43 @@
       } catch (e) {
         name = null;
       }
-      name = (name || 'import.solutions').replace(/[^A-Za-z0-9._-]/g, '_');
+      name = dataNameFrom(name);
       busyMsg('Downloading ' + name + ' — the device fetches this at Wi-Fi speed, large files take a while …');
       api.fetchToSd(url, api.dir + '/data/' + name, {})
         .then(function () {
-          ok('Saved data/' + name + '.');
           urlInput.value = '';
-          return refreshDataFiles();
-        })
-        .then(function () {
-          rebuildFileCheckboxes();
-          saveConfig();
+          return afterDataImport(name);
         })
         .catch(function (e) {
           err('Download failed: ' + (e && e.message || e));
         });
+    });
+
+    const fileInput = el('input', { type: 'file', accept: '.solutions,.csv', style: 'max-width:16em' }, null);
+    const fileButton = button('Upload to data/', async function () {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f || state.busy) return;
+      const name = dataNameFrom(f.name);
+      if (!isValidDataFileName(name)) {
+        err('Unsupported file ' + f.name + ' — use a .solutions or .csv file.');
+        return;
+      }
+      if (f.size > MAX_LOCAL_UPLOAD) {
+        err('File too large to upload (' + (f.size / 1048576).toFixed(1) + ' MB, max ' + (MAX_LOCAL_UPLOAD / 1024) + ' KB) — use the URL import for large files.');
+        return;
+      }
+      state.busy = true;
+      busyMsg('Uploading ' + name + ' …');
+      try {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        await api.writeFile(api.dir + '/data/' + name, bytesToBase64(bytes));
+        fileInput.value = '';
+        await afterDataImport(name);
+      } catch (e) {
+        err('Upload failed: ' + (e && e.message || e));
+      } finally {
+        state.busy = false;
+      }
     });
 
     const previewWrap = el('div', { id: 'tsm-preview-wrap', style: 'margin-top:10px' }, [
@@ -985,6 +1028,9 @@
     container.appendChild(el('p', {}, [el('label', null, ['Screen: ', screenSelect])], null));
     container.appendChild(el('p', { style: 'margin-top:8px' }, [
       'Import data: ', urlInput, ' ', urlButton
+    ], null));
+    container.appendChild(el('p', { style: 'margin-top:8px' }, [
+      'Upload from computer: ', fileInput, ' ', fileButton
     ], null));
     container.appendChild(sleepBmpWarn);
     container.appendChild(customWarn);

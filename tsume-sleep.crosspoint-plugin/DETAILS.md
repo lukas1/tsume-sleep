@@ -137,7 +137,7 @@ for the fast path.
 | `POST /delete?path=…` | remove old pack files (only `tsume-sleep-\d{2}\.bmp`) |
 | `GET /api/settings?keys=sleepScreen` | check the sleep screen mode |
 | `POST /api/settings` | one-click fix to `sleepScreen = 2` |
-| `POST /api/plugin-fs` | write `/sleep/*.bmp` and `config.json` (via `api.writeFile`) |
+| `POST /api/plugin-fs` | write `/sleep/*.bmp`, `config.json` and uploaded data files (via `api.writeFile`; 256 KB cap per file) |
 | `POST /api/fetch` | device-side download of imported data URLs (via `api.fetchToSd`) |
 
 ## Testing in the simulator

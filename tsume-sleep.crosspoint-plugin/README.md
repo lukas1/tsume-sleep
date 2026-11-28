@@ -59,9 +59,14 @@ it isn't, the plugin offers a one-click fix.
 
 The plugin ships with 2500 deterministic samples of each mate length in
 `data/` (from the tsume-generator project, seed 20261126), enough for a pack
-of 100. The full generator files (≈536k lines, 50–100 MB) can be imported:
-paste a URL (http/https) into **Import data** and the device downloads it
-into `data/` with `fetchToSd` — no computer needed.
+of 100. More problem packs can be added from the plugin page:
+
+- **Import data** (URL): paste an http/https URL and the device downloads
+  the file into `data/` with `fetchToSd` — no computer needed, and it works
+  for the full generator files (≈536k lines, 50–100 MB).
+- **Upload from computer**: pick a local file and it is written into `data/`
+  from the browser. The firmware's plugin write endpoint caps this at
+  **256 KB** per file — for larger files use the URL import.
 
 Format (one problem per line, `";"`-separated, quoted):
 
@@ -82,6 +87,7 @@ correctly.
 | Pack size | 1–100 images per pack |
 | Show solution | omit the upside-down solution line (puzzle-only screens) |
 | Screen | auto-detect, or force 480x800 / 528x792 / 552x768 / 684x1216 |
+| Import data | download a data file from a URL (any size), or upload a local `.solutions`/`.csv` file up to 256 KB |
 
 ## Jobs
 

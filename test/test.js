@@ -76,6 +76,12 @@ assert.strictEqual(c.inferMateLength('mate 7 .solutions'), 7);
 assert.strictEqual(c.inferMateLength('puzzles.solutions'), null);
 assert.strictEqual(c.inferMateLength('mate2.solutions'), null);  // even
 assert.strictEqual(c.inferMateLength('mate15.solutions'), null); // out of range
+// data file names accepted from data/ and from imports
+assert.ok(c.isValidDataFileName('mate3.solutions'));
+assert.ok(c.isValidDataFileName('Sente-Mate5.CSV'));
+assert.ok(!c.isValidDataFileName('puzzles.txt'));
+assert.ok(!c.isValidDataFileName('mate3.solutions.bak'));
+assert.ok(!c.isValidDataFileName('noext'));
 assert.strictEqual(c.packFileName(0), 'tsume-sleep-01.bmp');
 assert.strictEqual(c.packFileName(99), 'tsume-sleep-100.bmp');
 assert.ok(c.PACK_RE.test('tsume-sleep-07.bmp'));
