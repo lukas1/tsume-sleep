@@ -59,7 +59,9 @@ it isn't, the plugin offers a one-click fix.
 
 The plugin ships with 2500 deterministic samples of each mate length in
 `data/` (from the tsume-generator project, seed 20261126), enough for a pack
-of 100. More problem packs can be added from the plugin page:
+of 100. It also supports **custom tsume shogi packs**: any additional
+`.solutions` file in `data/` becomes its own checkbox, so your own
+collections can be added and mixed in freely. Add them from the plugin page:
 
 - **Import data** (URL): paste an http/https URL and the device downloads
   the file into `data/` with `fetchToSd` — no computer needed, and it works
@@ -68,16 +70,33 @@ of 100. More problem packs can be added from the plugin page:
   from the browser. The firmware's plugin write endpoint caps this at
   **256 KB** per file — for larger files use the URL import.
 
+**Have a collection in another form** — a PDF problem book, a web page, a
+spreadsheet, KIF or some other move notation? The fastest route is to give
+an AI agent the link to this repository —
+<https://github.com/lukas1/tsume-sleep> — and ask it to convert your
+collection into the format below; the specification is complete in this
+section and in `DETAILS.md`.
+
 Format (one problem per line, `";"`-separated, quoted):
 
 ```
 "initial SFEN";"final SFEN";"PSN solution moves"
 ```
 
-The mate length is inferred from the file name (`mate3.solutions`,
-`sente-mate5.solutions`, `mate9`, `mate11`, …). The page always labels the
-*actual* solution length, so a file's occasional shorter mates are labelled
-correctly.
+- SFEN: standard shogi SFEN — 9 rows of the position (uppercase sente,
+  lowercase gote, `+` prefix = promoted), then side to move, sente hand and
+  gote hand (e.g. `b 2GS3Pnp -` = gote to move, sente holds 2 金, 1 銀, 3 歩).
+- The second column (final SFEN) is not read by the plugin — the board
+  rendered is always the initial position — but keep it so the file stays
+  a valid generator output.
+- PSN solution: whitespace-separated moves, e.g. `S*5b K-5d G*5e` —
+  `*` drop, `-` move, `x` capture, trailing `+` = promoted (drops never
+  promote).
+- File names are free — the checkbox is labelled with the file name
+  (without the extension); by convention they contain the target mate
+  length, e.g. `mate3.solutions` or `sente-mate5.solutions`. The page
+  always labels the *actual* solution length, so a file's occasional
+  shorter mates are labelled correctly.
 
 ## Plugin page options
 
