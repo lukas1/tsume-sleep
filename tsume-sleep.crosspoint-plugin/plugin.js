@@ -765,6 +765,60 @@
     return { ops: ops, deleted: deleted, restored: restored };
   }
 
+  // The planner's ops are executed against a "device" object that wraps the
+  // firmware endpoints (in the browser) or a fake in the unit tests. Methods:
+  //   rmfile(path)      -> 'ok' | 'missing' | 'notEmpty'
+  //   rmdir(path)       -> 'ok' | 'missing' | 'notEmpty'
+  //   mkdir(path)       -> ok (throws on error; tolerates an existing folder)
+  //   writeFile(path, b64) -> ok (creates the parent folder)
+  //   move(from, toDir) -> ok (throws on error)
+  //   rename(path, name)  -> ok (throws on error)
+  //   copy(from, toDir)  -> ok (browser round-trip; the source file is
+  //                          deleted after a successful upload)
+  // Returns the list of warnings (e.g. folders that could not be removed
+  // because of files the listing cannot see).
+  async function executeFolderOps(ops, onProgress, device) {
+    const warnings = [];
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i];
+      if (onProgress && (i === 0 || i % 4 === 0 || i === ops.length - 1)) onProgress(i + 1, ops.length, op);
+      switch (op.type) {
+        case 'rmfile': {
+          const r = await device.rmfile(op.path);
+          if (r === 'notEmpty') warnings.push(op.path + ': could not be deleted (not a file)');
+          break;
+        }
+        case 'rmdir': {
+          const r = await device.rmdir(op.path);
+          if (r === 'notEmpty') {
+            // Only hidden (dot) files the listing cannot see can hold a
+            // folder back; they stay where they are, so nothing is lost.
+            warnings.push(op.path + ' could not be removed (files the listing cannot see are still inside); its files were left in place');
+          }
+          break;
+        }
+        case 'mkdir':
+          await device.mkdir(op.path);
+          break;
+        case 'sentinel':
+          await device.writeFile(op.path, 'eA=='); // 1 byte: "x"
+          break;
+        case 'move':
+          await device.move(op.from, op.to);
+          break;
+        case 'rename':
+          await device.rename(op.path, op.name);
+          break;
+        case 'copy':
+          await device.copy(op.from, op.to);
+          break;
+        default:
+          throw new Error('unknown folder op: ' + op.type);
+      }
+    }
+    return warnings;
+  }
+
   // ---------------------------------------------------------------------------
   // Exports for node (tests) and the browser (preview page)
   // ---------------------------------------------------------------------------
@@ -805,6 +859,7 @@
     cleanPackFiles: cleanPackFiles,
     planGenerateSleepFolders: planGenerateSleepFolders,
     planDeleteSleepFolders: planDeleteSleepFolders,
+    executeFolderOps: executeFolderOps,
     makeReservoir: makeReservoir,
     sampleProblems: sampleProblems,
     shuffle: shuffle,
@@ -939,82 +994,62 @@
       throw new Error('deleting ' + path + ': ' + (msg || 'HTTP ' + r.status));
     }
 
-    async function executeFolderOps(ops, onProgress) {
-      const warnings = [];
-      for (let i = 0; i < ops.length; i++) {
-        const op = ops[i];
-        if (onProgress && (i === 0 || i % 4 === 0 || i === ops.length - 1)) onProgress(i + 1, ops.length, op);
-        switch (op.type) {
-          case 'rmfile': {
-            const r = await tryDelete(op.path);
-            if (r === 'notEmpty') warnings.push(op.path + ': could not be deleted (not a file)');
-            break;
-          }
-          case 'rmdir': {
-            const r = await tryDelete(op.path);
-            if (r === 'notEmpty') {
-              // Only hidden (dot) files the listing cannot see can hold a
-              // folder back; they stay where they are, so nothing is lost.
-              warnings.push(op.path + ' could not be removed (it still contains hidden files); its files were left in place');
-            }
-            break;
-          }
-          case 'mkdir': {
-            const leaf = op.path.split('/').pop();
-            const parent = op.path.slice(0, op.path.length - leaf.length - 1) || '/';
-            const r = await fetch('/mkdir?name=' + encodeURIComponent(leaf) + '&path=' + encodeURIComponent(parent), { method: 'POST' });
-            if (!r.ok) {
-              const msg = (await r.text().catch(() => '')).trim();
-              if (r.status === 400 && /exists/i.test(msg)) break; // already there
-              throw new Error('creating ' + op.path + ': ' + (msg || 'HTTP ' + r.status));
-            }
-            break;
-          }
-          case 'sentinel': {
-            // The plugin write endpoint creates the parent folder, which is
-            // how a hidden folder comes into existence.
-            await api.writeFile(op.path, 'eA=='); // 1 byte: "x"
-            break;
-          }
-          case 'move': {
-            const r = await fetch('/move?path=' + encodeURIComponent(op.from) + '&dest=' + encodeURIComponent(op.to), { method: 'POST' });
-            if (!r.ok) {
-              const msg = (await r.text().catch(() => '')).trim();
-              throw new Error('moving ' + op.from + ' to ' + op.to + ': ' + (msg || 'HTTP ' + r.status));
-            }
-            break;
-          }
-          case 'rename': {
-            const r = await fetch('/rename?path=' + encodeURIComponent(op.path) + '&name=' + encodeURIComponent(op.name), { method: 'POST' });
-            if (!r.ok) {
-              const msg = (await r.text().catch(() => '')).trim();
-              throw new Error('renaming ' + op.path + ' to ' + op.name + ': ' + (msg || 'HTTP ' + r.status));
-            }
-            break;
-          }
-          case 'copy': {
-            // /move refuses hidden destination folders, so a file going into
-            // one travels through the browser: streamed download, then
-            // streamed upload (no size cap).
-            const dl = await fetch('/download?path=' + encodeURIComponent(op.from));
-            if (!dl.ok) throw new Error('downloading ' + op.from + ': HTTP ' + dl.status);
-            const bytes = new Uint8Array(await dl.arrayBuffer());
-            const name = op.from.split('/').pop();
-            const form = new FormData();
-            form.append('file', new Blob([bytes]), name);
-            const up = await fetch('/upload?path=' + encodeURIComponent(op.to) + '&overwrite=1', { method: 'POST', body: form });
-            if (!up.ok) {
-              const msg = (await up.text().catch(() => '')).trim();
-              throw new Error('uploading ' + op.from + ' to ' + op.to + ': ' + (msg || 'HTTP ' + up.status));
-            }
-            break;
-          }
-          default:
-            throw new Error('unknown folder op: ' + op.type);
+    // The device implementation of the folder-op interface: the firmware
+    // web endpoints. /delete answers 200 on success and 500 with a reason
+    // otherwise; "not found" is not an error for us (an item may have
+    // vanished already).
+    const sleepDevice = {
+      async rmfile(path) { return tryDelete(path); },
+      async rmdir(path) { return tryDelete(path); },
+      async mkdir(path) {
+        const leaf = path.split('/').pop();
+        const parent = path.slice(0, path.length - leaf.length - 1) || '/';
+        const r = await fetch('/mkdir?name=' + encodeURIComponent(leaf) + '&path=' + encodeURIComponent(parent), { method: 'POST' });
+        if (!r.ok) {
+          const msg = (await r.text().catch(() => '')).trim();
+          if (r.status === 400 && /exists/i.test(msg)) return; // already there
+          throw new Error('creating ' + path + ': ' + (msg || 'HTTP ' + r.status));
         }
+      },
+      async writeFile(path, b64) {
+        // The plugin write endpoint creates the parent folder, which is how
+        // a hidden folder comes into existence (/mkdir refuses dot names).
+        await api.writeFile(path, b64);
+      },
+      async move(from, toDir) {
+        const r = await fetch('/move?path=' + encodeURIComponent(from) + '&dest=' + encodeURIComponent(toDir), { method: 'POST' });
+        if (!r.ok) {
+          const msg = (await r.text().catch(() => '')).trim();
+          throw new Error('moving ' + from + ' to ' + toDir + ': ' + (msg || 'HTTP ' + r.status));
+        }
+      },
+      async rename(path, name) {
+        const r = await fetch('/rename?path=' + encodeURIComponent(path) + '&name=' + encodeURIComponent(name), { method: 'POST' });
+        if (!r.ok) {
+          const msg = (await r.text().catch(() => '')).trim();
+          throw new Error('renaming ' + path + ' to ' + name + ': ' + (msg || 'HTTP ' + r.status));
+        }
+      },
+      async copy(from, toDir) {
+        // /move refuses hidden destination folders, so a file going into one
+        // travels through the browser: streamed download, then streamed
+        // upload (no size cap). The upload is a copy — the source must be
+        // deleted afterwards, which /move would have done atomically.
+        const dl = await fetch('/download?path=' + encodeURIComponent(from));
+        if (!dl.ok) throw new Error('downloading ' + from + ': HTTP ' + dl.status);
+        const bytes = new Uint8Array(await dl.arrayBuffer());
+        const name = from.split('/').pop();
+        const form = new FormData();
+        form.append('file', new Blob([bytes]), name);
+        const up = await fetch('/upload?path=' + encodeURIComponent(toDir) + '&overwrite=1', { method: 'POST', body: form });
+        if (!up.ok) {
+          const msg = (await up.text().catch(() => '')).trim();
+          throw new Error('uploading ' + from + ' to ' + toDir + ': ' + (msg || 'HTTP ' + up.status));
+        }
+        const r = await tryDelete(from);
+        if (r === 'notEmpty') throw new Error('source ' + from + ' is not a file');
       }
-      return warnings;
-    }
+    };
 
     async function prepareSleepFolders(onProgress) {
       const tree = await snapshotSleepDirs();
@@ -1023,7 +1058,7 @@
       if (plan.ops.length > 0) {
         warnings = await executeFolderOps(plan.ops, (done, total) => {
           if (onProgress) onProgress({ phase: 'tidying existing sleep folders (' + done + ' of ' + total + ')' });
-        });
+        }, sleepDevice);
       }
       return { backedUp: plan.backedUp, warnings: warnings };
     }
@@ -1035,7 +1070,7 @@
       if (plan.ops.length > 0) {
         warnings = await executeFolderOps(plan.ops, (done, total) => {
           if (onProgress) onProgress({ phase: 'removing the pack (' + done + ' of ' + total + ')' });
-        });
+        }, sleepDevice);
       }
       return { deleted: plan.deleted, restored: plan.restored, warnings: warnings };
     }

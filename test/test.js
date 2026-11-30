@@ -619,4 +619,140 @@ assert.strictEqual(c.uniqueBackupName({}, '/x', 'a.bmp.bak'), 'a.bmp (1).bak');
   console.log('render smoke test ok');
 }
 
-console.log('ok');
+// --- executor: the core executeFolderOps against a tree-backed device ---------
+
+// Emulates the firmware endpoints' observable behaviour (including their
+// refusals: no mkdir/rename/move of dot names, no move into hidden folders,
+// delete of non-empty folders) so the planner's ops can be executed exactly
+// as the browser would, and the resulting tree must equal the planner's own
+// final state.
+function makeTreeDevice(tree) {
+  const parentOf = (p) => p.slice(0, p.lastIndexOf('/')) || '/';
+  return {
+    tree: tree,
+    async rmfile(path) {
+      if (!tree[path]) return 'missing';
+      if (tree[path].isDirectory) return 'notEmpty';
+      delete tree[path];
+      return 'ok';
+    },
+    async rmdir(path) {
+      if (!tree[path]) return 'missing';
+      if (!tree[path].isDirectory) return 'notEmpty';
+      if (c.treeList(tree, path).length > 0) return 'notEmpty';
+      delete tree[path];
+      return 'ok';
+    },
+    async mkdir(path) {
+      if (c.isDotName(path)) throw new Error('device: /mkdir refuses hidden folders: ' + path);
+      if (tree[path]) return; // the device answers 400, the executor tolerates it
+      const parent = parentOf(path);
+      if (parent !== '/' && !tree[parent]) throw new Error('device: parent missing for ' + path);
+      tree[path] = { isDirectory: true };
+    },
+    async writeFile(path) {
+      const parent = parentOf(path);
+      if (!tree[parent]) tree[parent] = { isDirectory: true };
+      tree[path] = { isDirectory: false };
+    },
+    async move(from, toDir) {
+      if (!tree[from] || tree[from].isDirectory) throw new Error('device: move source is not a file: ' + from);
+      if (c.isDotName(from)) throw new Error('device: /move refuses hidden files: ' + from);
+      if (c.isDotName(toDir)) throw new Error('device: /move refuses hidden destination folders: ' + toDir);
+      if (!tree[toDir] || !tree[toDir].isDirectory) throw new Error('device: move destination missing: ' + toDir);
+      const name = from.split('/').pop();
+      if (tree[toDir + '/' + name]) throw new Error('device: move target exists: ' + toDir + '/' + name);
+      delete tree[from];
+      tree[toDir + '/' + name] = { isDirectory: false };
+    },
+    async rename(path, name) {
+      if (!tree[path] || tree[path].isDirectory) throw new Error('device: rename source is not a file: ' + path);
+      if (name.charAt(0) === '.') throw new Error('device: /rename refuses hidden names: ' + name);
+      if (name.indexOf('/') !== -1) throw new Error('device: rename name must not contain a path');
+      const dir = parentOf(path);
+      if (tree[dir + '/' + name]) throw new Error('device: rename target exists: ' + dir + '/' + name);
+      delete tree[path];
+      tree[dir + '/' + name] = { isDirectory: false };
+    },
+    async copy(from, toDir) {
+      if (!tree[from] || tree[from].isDirectory) throw new Error('device: copy source is not a file: ' + from);
+      if (!tree[toDir] || !tree[toDir].isDirectory) throw new Error('device: copy destination missing: ' + toDir);
+      const name = from.split('/').pop();
+      tree[toDir + '/' + name] = { isDirectory: false };
+      delete tree[from]; // the upload is a copy; the source must go afterwards
+    }
+  };
+}
+
+async function runExecutorTests() {
+  const scenarios = [
+    ['generate fresh card', [], c.planGenerateSleepFolders],
+    ['generate old pack in /sleep', ['/sleep', '/sleep/tsume-sleep-01.bmp', '/sleep/tsume-sleep-02.bmp'], c.planGenerateSleepFolders],
+    ['generate user images in /.sleep (hidden target)',
+      ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/a.bmp', '/.sleep/b.png'], c.planGenerateSleepFolders],
+    ['generate user images in /sleep (plain target)',
+      ['/sleep', '/sleep/tsume-sleep-01.bmp', '/sleep/a.bmp'], c.planGenerateSleepFolders],
+    ['generate both sleep dirs, old pack + user images',
+      ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/a.bmp',
+       '/sleep', '/sleep/tsume-sleep-02.bmp', '/sleep/b.bmp'], c.planGenerateSleepFolders],
+    ['generate overlays backed up',
+      ['/.sleep-overlay', '/.sleep-overlay/over.png',
+       '/sleep-overlay', '/sleep-overlay/over2.png',
+       '/.sleep', '/.sleep/tsume-sleep-01.bmp'], c.planGenerateSleepFolders],
+    ['generate merges into an existing backup',
+      ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/b.bmp',
+       '/.sleep_backup', '/.sleep_backup/a.bmp'], c.planGenerateSleepFolders],
+    ['generate name collision keeps both copies',
+      ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/a.bmp',
+       '/.sleep_backup', '/.sleep_backup/a.bmp'], c.planGenerateSleepFolders],
+    ['generate subfolder moved recursively',
+      ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/sub', '/.sleep/sub/x.bmp'], c.planGenerateSleepFolders],
+    ['delete pack, hidden backup restored',
+      ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/tsume-sleep-02.bmp',
+       '/.sleep_backup', '/.sleep_backup/a.bmp'], c.planDeleteSleepFolders],
+    ['delete pack, several backups restored',
+      ['/sleep', '/sleep/tsume-sleep-01.bmp',
+       '/.sleep_backup', '/.sleep_backup/a.bmp',
+       '/sleep_backup', '/sleep_backup/b.bmp',
+       '/.sleep-overlay_backup', '/.sleep-overlay_backup/c.png',
+       '/sleep-overlay_backup', '/sleep-overlay_backup/d.png'], c.planDeleteSleepFolders],
+    ['delete pack, merge into a folder that kept its content',
+      ['/sleep', '/sleep/tsume-sleep-01.bmp',
+       '/.sleep', '/.sleep/a.bmp',
+       '/.sleep_backup', '/.sleep_backup/a.bmp'], c.planDeleteSleepFolders]
+  ];
+  for (const [name, paths, planFn] of scenarios) {
+    const orig = treeOf(paths);
+    const work = JSON.parse(JSON.stringify(orig)); // the planner's working copy
+    const plan = planFn(work);                     // ends in the planned final state
+    const device = makeTreeDevice(orig);          // the device starts from the original
+    await c.executeFolderOps(plan.ops, null, device);
+    assert.deepStrictEqual(device.tree, work, name + ': executed ops must reach the planner\'s final state');
+  }
+  // An rmdir blocked by unlistable (hidden) files is a warning, not an error:
+  // the files stay where they are.
+  {
+    const t = treeOf(['/x', '/x/a.bmp']);
+    const device = makeTreeDevice(t);
+    const warnings = await c.executeFolderOps([{ type: 'rmdir', path: '/x' }], null, device);
+    assert.strictEqual(warnings.length, 1);
+    assert.ok(warnings[0].indexOf('/x') !== -1);
+    assert.deepStrictEqual(device.tree, t);
+  }
+  // A missing rmdir target is not a problem (the folder may have vanished).
+  {
+    const warnings = await c.executeFolderOps([{ type: 'rmdir', path: '/gone' }], null, makeTreeDevice({}));
+    assert.deepStrictEqual(warnings, []);
+  }
+  // Unknown ops are a hard error.
+  {
+    let threw = false;
+    try { await c.executeFolderOps([{ type: 'teleport', path: '/x' }], null, makeTreeDevice({})); }
+    catch (e) { threw = /unknown folder op/.test(e.message); }
+    assert.ok(threw, 'unknown op must throw');
+  }
+}
+
+runExecutorTests()
+  .then(() => console.log('ok'))
+  .catch((e) => { console.error(e && e.message ? e.message : e); process.exit(1); });

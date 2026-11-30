@@ -155,7 +155,9 @@ The plugin registers two actions for the CrossPoint job queue
 ## Development
 
 - `node test/test.js` — SFEN/PSN parsing, sampling, BMP encoder, screen
-  mapping, and a headless render smoke test.
+  mapping, sleep-folder planning/execution (ops replayed against a fake
+  device that mirrors the firmware endpoints), and a headless render smoke
+  test.
 - Serve the repo (`python3 -m http.server`), open `test/preview.html` for the
   exact pages the plugin writes, at every supported size, with and without
   the device flipped.
