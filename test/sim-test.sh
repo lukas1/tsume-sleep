@@ -38,11 +38,11 @@ echo "=== generating pack via browser ==="
 node ../tsume-sleep/test/cdp-plugin.mjs http://127.0.0.1:$PORT tsume-sleep /tmp/tsume-$ENV 2>&1 | grep -E "^status:|^click:"
 
 echo "=== verifying files ==="
-N=$(ls "$SD/sleep/tsume-sleep-"*.bmp 2>/dev/null | wc -l | tr -d ' ')
+N=$(ls "$SD/.sleep/tsume-sleep-"*.bmp 2>/dev/null | wc -l | tr -d ' ')
 DIM=$(python3 -c "
 from PIL import Image
 import glob
-fs = sorted(glob.glob('$SD/sleep/tsume-sleep-*.bmp'))
+fs = sorted(glob.glob('$SD/.sleep/tsume-sleep-*.bmp'))
 print(len(fs), Image.open(fs[0]).size[0], 'x', Image.open(fs[0]).size[1], Image.open(fs[0]).mode)
 ")
 echo "pack files: $N; first file: $DIM"
@@ -50,9 +50,14 @@ echo "expected size: $SIZE"
 python3 -c "
 from PIL import Image
 import glob
-fs = sorted(glob.glob('$SD/sleep/tsume-sleep-*.bmp'))
+fs = sorted(glob.glob('$SD/.sleep/tsume-sleep-*.bmp'))
 ok = all(Image.open(f).size == ($SIZE,) for f in fs)
 print('ALL FILES CORRECT SIZE' if ok else 'SIZE MISMATCH')
+"
+python3 -c "
+import os
+left = [d for d in ['sleep', '.sleep', '.sleep-overlay', 'sleep-overlay'] if os.path.isdir(os.path.join('$SD', d))]
+print('sleep folders still on card:', left if left else '(none except .sleep with the pack)')
 "
 
 kill $SIMPID 2>/dev/null; pkill -f "build/$ENV/program" 2>/dev/null

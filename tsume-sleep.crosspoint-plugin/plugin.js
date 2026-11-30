@@ -4,8 +4,11 @@
 // ".solutions" files (tsume-generator output: "initial SFEN";"SFEN after
 // mate";"PSN solution") and renders them as 1-bit board images with the
 // solution printed upside down at the bottom, readable only when the device
-// is flipped. The images are written to /sleep/, which the reader cycles
-// through as the Custom sleep screen.
+// is flipped. The images are written to /.sleep/, which the reader cycles
+// through as the Custom sleep screen. Before writing a pack, old tsume images
+// in /.sleep/ and /sleep/ (older plugin versions wrote there) are removed and
+// the user's own sleep folders are moved to *_backup/ folders; deleting the
+// pack moves them back. See planGenerateSleepFolders()/planDeleteSleepFolders().
 
 (function () {
   'use strict';
@@ -16,9 +19,25 @@
 
   const PACK_PREFIX = 'tsume-sleep-';
   const PACK_RE = /^tsume-sleep-\d{2}\.bmp$/;
-  const SLEEP_DIR = '/sleep';
+  const SLEEP_DIR = '/.sleep';
   const MIN_PACK = 1;
   const MAX_PACK = 100;
+
+  // Sleep-related folders the plugin knows about. The reader cycles the valid
+  // images from /.sleep/ and /sleep/ (standard sleep) and from
+  // /.sleep-overlay/ and /sleep-overlay/ (transparent overlays).
+  const PACK_DIRS = ['/.sleep', '/sleep'];
+  const SLEEP_FOLDER_PAIRS = [
+    { dir: '/.sleep', backup: '/.sleep_backup' },
+    { dir: '/sleep', backup: '/sleep_backup' },
+    { dir: '/.sleep-overlay', backup: '/.sleep-overlay_backup' },
+    { dir: '/sleep-overlay', backup: '/sleep-overlay_backup' }
+  ];
+  const KNOWN_SLEEP_DIRS = SLEEP_FOLDER_PAIRS.flatMap((p) => [p.dir, p.backup]);
+  // Marker file written so a hidden backup/destination folder exists: the web
+  // API refuses to /mkdir dot-named folders, but a plugin file write
+  // auto-creates its parent folder.
+  const BACKUP_KEEP_NAME = '.tsume-sleep-keep';
 
   // Portrait screen sizes of the supported e-paper panels, by key.
   const SCREENS = {
@@ -555,6 +574,198 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Sleep folder management
+  //
+  // Planning is pure: it works on a snapshot "tree" (a plain object mapping
+  // absolute SD paths to {isDirectory}) and returns a list of primitive ops.
+  // The browser executes those ops against the device web API; the tests
+  // apply them to the tree instead. Op types:
+  //   {type:'rmfile', path}          delete a file
+  //   {type:'rmdir',  path}          delete an (empty) folder
+  //   {type:'mkdir',  path}          create a non-hidden folder
+  //   {type:'sentinel', path}        write a 1-byte marker file; the plugin
+  //                                  write endpoint creates the parent folder
+  //                                  (used for hidden folders, which /mkdir
+  //                                  refuses to create)
+  //   {type:'move',   from, to}      move a file into folder `to` (same name);
+  //                                  `to` must not be hidden
+  //   {type:'rename', path, name}    rename a file within its folder (used to
+  //                                  disambiguate a name collision)
+  //   {type:'copy',   from, to}      download a file and upload it into folder
+  //                                  `to` (used when `to` is hidden, which
+  //                                  /move refuses)
+  // ---------------------------------------------------------------------------
+
+  function treeAdd(tree, path, isDirectory) {
+    tree[path] = { isDirectory: !!isDirectory };
+  }
+  function treeRemove(tree, path) {
+    delete tree[path];
+  }
+  function treeExists(tree, path) {
+    return tree[path] !== undefined;
+  }
+  // Entries directly inside dir (one level), sorted by name.
+  function treeList(tree, dir) {
+    const prefix = dir + '/';
+    const out = [];
+    for (const p in tree) {
+      if (p.indexOf(prefix) !== 0) continue;
+      const rest = p.slice(prefix.length);
+      if (rest.indexOf('/') !== -1) continue;
+      out.push({ name: rest, isDirectory: tree[p].isDirectory });
+    }
+    out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return out;
+  }
+
+  // True when the folder's own name is hidden (starts with a dot). The web
+  // API refuses to mkdir/move/rename dot-named items, which shapes the ops
+  // the planner emits.
+  function isDotName(name) {
+    const leaf = String(name).split('/').pop();
+    return leaf.charAt(0) === '.';
+  }
+
+  // "a.bmp" -> "a (1).bmp" (or the next free "a (n).bmp"); used so a name
+  // collision between a moved file and an existing one loses nothing.
+  function uniqueBackupName(tree, dir, name) {
+    const dot = name.lastIndexOf('.');
+    const base = dot > 0 ? name.slice(0, dot) : name;
+    const ext = dot > 0 ? name.slice(dot) : '';
+    for (let i = 1; ; i++) {
+      const candidate = base + ' (' + i + ')' + ext;
+      if (!treeExists(tree, dir + '/' + candidate)) return candidate;
+    }
+  }
+
+  function moveEntry(tree, src, dst, name, ops) {
+    let from = src + '/' + name;
+    if (treeExists(tree, dst + '/' + name)) {
+      const unique = uniqueBackupName(tree, dst, name);
+      ops.push({ type: 'rename', path: from, name: unique });
+      treeRemove(tree, from);
+      from = src + '/' + unique;
+      treeAdd(tree, from, false);
+      name = unique;
+    }
+    ops.push(isDotName(dst)
+      ? { type: 'copy', from: from, to: dst }
+      : { type: 'move', from: from, to: dst });
+    treeRemove(tree, from);
+    treeAdd(tree, dst + '/' + name, false);
+  }
+
+  // Move everything visible inside folder src into folder dst (created if
+  // missing, merged if present). src is emptied and removed; nothing inside
+  // is deleted, and a same-named file already in dst keeps its copy while
+  // the incoming one is renamed. `src` must have at least one visible entry.
+  function planMoveFolder(tree, src, dst, ops) {
+    const sentinel = dst + '/' + BACKUP_KEEP_NAME;
+    let sentinelCreated = false;
+    if (!treeExists(tree, dst)) {
+      if (isDotName(dst)) {
+        ops.push({ type: 'sentinel', path: sentinel });
+        treeAdd(tree, sentinel, false);
+        sentinelCreated = true;
+      } else {
+        ops.push({ type: 'mkdir', path: dst });
+      }
+      treeAdd(tree, dst, true);
+    }
+    const files = treeList(tree, src).filter((e) => !e.isDirectory);
+    for (const e of files) moveEntry(tree, src, dst, e.name, ops);
+    const dirs = treeList(tree, src).filter((e) => e.isDirectory);
+    for (const e of dirs) planMoveFolder(tree, src + '/' + e.name, dst + '/' + e.name, ops);
+    if (sentinelCreated) {
+      treeRemove(tree, sentinel);
+      ops.push({ type: 'rmfile', path: sentinel });
+    }
+    treeRemove(tree, src);
+    ops.push({ type: 'rmdir', path: src });
+  }
+
+  // Remove this plugin's pack images (tsume-sleep-NN.bmp) from one folder.
+  // Returns the number of images removed.
+  function cleanPackFiles(tree, dir, ops) {
+    let n = 0;
+    for (const e of treeList(tree, dir)) {
+      if (!e.isDirectory && PACK_RE.test(e.name)) {
+        treeRemove(tree, dir + '/' + e.name);
+        ops.push({ type: 'rmfile', path: dir + '/' + e.name });
+        n++;
+      }
+    }
+    return n;
+  }
+
+  // Plan the SD-card changes a pack generation makes before writing images:
+  // 1. remove old tsume pack images from /.sleep/ and /sleep/ (older versions
+  //    wrote to /sleep/), dropping each folder if the removal left it empty;
+  // 2. move every folder that still has other content into its _backup
+  //    sibling (.sleep -> .sleep_backup, sleep -> sleep_backup, and the same
+  //    for the two sleep-overlay folders) so the pack's folder holds only the
+  //    pack. The generated pack then goes into /.sleep/ (created implicitly
+  //    by the first image write).
+  // Returns {ops, backedUp: [{from, to}]}.
+  function planGenerateSleepFolders(tree) {
+    const ops = [];
+    const backedUp = [];
+    for (const dir of PACK_DIRS) {
+      cleanPackFiles(tree, dir, ops);
+      if (treeList(tree, dir).length === 0) {
+        treeRemove(tree, dir);
+        ops.push({ type: 'rmdir', path: dir });
+      }
+    }
+    for (const p of SLEEP_FOLDER_PAIRS) {
+      if (treeList(tree, p.dir).length > 0) {
+        planMoveFolder(tree, p.dir, p.backup, ops);
+        backedUp.push({ from: p.dir, to: p.backup });
+      }
+    }
+    return { ops: ops, backedUp: backedUp };
+  }
+
+  // Plan the SD-card changes "Delete pack" makes:
+  // 1. remove the tsume pack images from /.sleep/ and /sleep/;
+  // 2. drop each of those folders if nothing else is left in it;
+  // 3. if the removal deleted files from one of those folders and left it
+  //    empty (i.e. the pack was its whole content), move the _backup folders
+  //    back to their original names (.sleep_backup -> .sleep, sleep_backup ->
+  //    sleep, .sleep-overlay_backup -> .sleep-overlay, sleep-overlay_backup
+  //    -> sleep-overlay). No other *_backup folder is ever touched. Merging
+  //    into a still-existing original folder keeps both copies of any
+  //    same-named file. Returns {ops, deleted, restored: [{from, to}]}.
+  function planDeleteSleepFolders(tree) {
+    const ops = [];
+    const restored = [];
+    let deleted = 0;
+    let emptied = false;
+    for (const dir of PACK_DIRS) {
+      const removed = cleanPackFiles(tree, dir, ops);
+      deleted += removed;
+      const emptyAfter = treeList(tree, dir).length === 0;
+      if (emptyAfter) {
+        treeRemove(tree, dir);
+        ops.push({ type: 'rmdir', path: dir });
+      }
+      // Restores only run when the pack was the folder's whole content: the
+      // removal must have deleted files there and left nothing behind.
+      if (removed > 0 && emptyAfter) emptied = true;
+    }
+    if (emptied) {
+      for (const p of SLEEP_FOLDER_PAIRS) {
+        if (treeList(tree, p.backup).length > 0) {
+          planMoveFolder(tree, p.backup, p.dir, ops);
+          restored.push({ from: p.backup, to: p.dir });
+        }
+      }
+    }
+    return { ops: ops, deleted: deleted, restored: restored };
+  }
+
+  // ---------------------------------------------------------------------------
   // Exports for node (tests) and the browser (preview page)
   // ---------------------------------------------------------------------------
 
@@ -562,6 +773,10 @@
     PACK_PREFIX: PACK_PREFIX,
     PACK_RE: PACK_RE,
     SLEEP_DIR: SLEEP_DIR,
+    PACK_DIRS: PACK_DIRS,
+    SLEEP_FOLDER_PAIRS: SLEEP_FOLDER_PAIRS,
+    KNOWN_SLEEP_DIRS: KNOWN_SLEEP_DIRS,
+    BACKUP_KEEP_NAME: BACKUP_KEEP_NAME,
     MIN_PACK: MIN_PACK,
     MAX_PACK: MAX_PACK,
     SCREENS: SCREENS,
@@ -579,6 +794,17 @@
     pickSources: pickSources,
     packFileName: packFileName,
     clampPackSize: clampPackSize,
+    treeAdd: treeAdd,
+    treeRemove: treeRemove,
+    treeExists: treeExists,
+    treeList: treeList,
+    isDotName: isDotName,
+    uniqueBackupName: uniqueBackupName,
+    moveEntry: moveEntry,
+    planMoveFolder: planMoveFolder,
+    cleanPackFiles: cleanPackFiles,
+    planGenerateSleepFolders: planGenerateSleepFolders,
+    planDeleteSleepFolders: planDeleteSleepFolders,
     makeReservoir: makeReservoir,
     sampleProblems: sampleProblems,
     shuffle: shuffle,
@@ -659,10 +885,6 @@
       if (!r.ok) throw new Error('listing ' + path + ': HTTP ' + r.status);
       return r.json();
     }
-    async function deletePath(path) {
-      const r = await fetch('/delete?path=' + encodeURIComponent(path), { method: 'POST' });
-      if (!r.ok) throw new Error('deleting ' + path + ': HTTP ' + r.status);
-    }
     async function getSleepScreenSetting() {
       const r = await fetch('/api/settings?keys=sleepScreen');
       if (!r.ok) return null;
@@ -676,6 +898,146 @@
         body: JSON.stringify({ sleepScreen: value })
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
+    }
+
+    // --- sleep folder management (snapshot -> plan -> execute) --------------
+    // /api/files answers 200 [] for a missing folder as well as an empty one,
+    // and it hides dot-named entries unless "show hidden files" is on — so
+    // the snapshot probes each known sleep folder by name instead of scanning
+    // the card root. A folder that is absent or holds only hidden files is
+    // indistinguishable and simply treated as empty; nothing is ever deleted
+    // on that basis.
+    async function snapshotSleepDir(dir, tree) {
+      let entries;
+      try {
+        entries = await listDir(dir);
+      } catch (e) {
+        return;
+      }
+      if (!entries.length) return;
+      treeAdd(tree, dir, true);
+      for (const e of entries) {
+        const p = dir + '/' + e.name;
+        treeAdd(tree, p, e.isDirectory);
+        if (e.isDirectory) await snapshotSleepDir(p, tree);
+      }
+    }
+    async function snapshotSleepDirs() {
+      const tree = {};
+      for (const dir of KNOWN_SLEEP_DIRS) await snapshotSleepDir(dir, tree);
+      return tree;
+    }
+
+    // /delete answers 200 on success and 500 with a reason otherwise; "not
+    // found" is not an error for us (a folder may have vanished already).
+    async function tryDelete(path) {
+      const r = await fetch('/delete?path=' + encodeURIComponent(path), { method: 'POST' });
+      if (r.ok) return 'ok';
+      const msg = (await r.text().catch(() => '')).trim();
+      if (r.status === 500 && /not found/i.test(msg)) return 'missing';
+      if (r.status === 500 && /not empty/i.test(msg)) return 'notEmpty';
+      throw new Error('deleting ' + path + ': ' + (msg || 'HTTP ' + r.status));
+    }
+
+    async function executeFolderOps(ops, onProgress) {
+      const warnings = [];
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i];
+        if (onProgress && (i === 0 || i % 4 === 0 || i === ops.length - 1)) onProgress(i + 1, ops.length, op);
+        switch (op.type) {
+          case 'rmfile': {
+            const r = await tryDelete(op.path);
+            if (r === 'notEmpty') warnings.push(op.path + ': could not be deleted (not a file)');
+            break;
+          }
+          case 'rmdir': {
+            const r = await tryDelete(op.path);
+            if (r === 'notEmpty') {
+              // Only hidden (dot) files the listing cannot see can hold a
+              // folder back; they stay where they are, so nothing is lost.
+              warnings.push(op.path + ' could not be removed (it still contains hidden files); its files were left in place');
+            }
+            break;
+          }
+          case 'mkdir': {
+            const leaf = op.path.split('/').pop();
+            const parent = op.path.slice(0, op.path.length - leaf.length - 1) || '/';
+            const r = await fetch('/mkdir?name=' + encodeURIComponent(leaf) + '&path=' + encodeURIComponent(parent), { method: 'POST' });
+            if (!r.ok) {
+              const msg = (await r.text().catch(() => '')).trim();
+              if (r.status === 400 && /exists/i.test(msg)) break; // already there
+              throw new Error('creating ' + op.path + ': ' + (msg || 'HTTP ' + r.status));
+            }
+            break;
+          }
+          case 'sentinel': {
+            // The plugin write endpoint creates the parent folder, which is
+            // how a hidden folder comes into existence.
+            await api.writeFile(op.path, 'eA=='); // 1 byte: "x"
+            break;
+          }
+          case 'move': {
+            const r = await fetch('/move?path=' + encodeURIComponent(op.from) + '&dest=' + encodeURIComponent(op.to), { method: 'POST' });
+            if (!r.ok) {
+              const msg = (await r.text().catch(() => '')).trim();
+              throw new Error('moving ' + op.from + ' to ' + op.to + ': ' + (msg || 'HTTP ' + r.status));
+            }
+            break;
+          }
+          case 'rename': {
+            const r = await fetch('/rename?path=' + encodeURIComponent(op.path) + '&name=' + encodeURIComponent(op.name), { method: 'POST' });
+            if (!r.ok) {
+              const msg = (await r.text().catch(() => '')).trim();
+              throw new Error('renaming ' + op.path + ' to ' + op.name + ': ' + (msg || 'HTTP ' + r.status));
+            }
+            break;
+          }
+          case 'copy': {
+            // /move refuses hidden destination folders, so a file going into
+            // one travels through the browser: streamed download, then
+            // streamed upload (no size cap).
+            const dl = await fetch('/download?path=' + encodeURIComponent(op.from));
+            if (!dl.ok) throw new Error('downloading ' + op.from + ': HTTP ' + dl.status);
+            const bytes = new Uint8Array(await dl.arrayBuffer());
+            const name = op.from.split('/').pop();
+            const form = new FormData();
+            form.append('file', new Blob([bytes]), name);
+            const up = await fetch('/upload?path=' + encodeURIComponent(op.to) + '&overwrite=1', { method: 'POST', body: form });
+            if (!up.ok) {
+              const msg = (await up.text().catch(() => '')).trim();
+              throw new Error('uploading ' + op.from + ' to ' + op.to + ': ' + (msg || 'HTTP ' + up.status));
+            }
+            break;
+          }
+          default:
+            throw new Error('unknown folder op: ' + op.type);
+        }
+      }
+      return warnings;
+    }
+
+    async function prepareSleepFolders(onProgress) {
+      const tree = await snapshotSleepDirs();
+      const plan = planGenerateSleepFolders(tree);
+      let warnings = [];
+      if (plan.ops.length > 0) {
+        warnings = await executeFolderOps(plan.ops, (done, total) => {
+          if (onProgress) onProgress({ phase: 'tidying existing sleep folders (' + done + ' of ' + total + ')' });
+        });
+      }
+      return { backedUp: plan.backedUp, warnings: warnings };
+    }
+
+    async function deletePack(onProgress) {
+      const tree = await snapshotSleepDirs();
+      const plan = planDeleteSleepFolders(tree);
+      let warnings = [];
+      if (plan.ops.length > 0) {
+        warnings = await executeFolderOps(plan.ops, (done, total) => {
+          if (onProgress) onProgress({ phase: 'removing the pack (' + done + ' of ' + total + ')' });
+        });
+      }
+      return { deleted: plan.deleted, restored: plan.restored, warnings: warnings };
     }
 
     function dataUrl(name) {
@@ -714,34 +1076,6 @@
       return screenSize(state.config.screen === 'auto' ? screenForDevice(state.device) : state.config.screen);
     }
 
-    async function ensureSleepDir() {
-      try {
-        await listDir(SLEEP_DIR);
-      } catch (e) {
-        const r = await fetch('/mkdir?name=' + encodeURIComponent(SLEEP_DIR), { method: 'POST' });
-        if (!r.ok) throw new Error('creating /sleep: HTTP ' + r.status);
-      }
-    }
-
-    async function cleanPack(keepCount) {
-      let files;
-      try {
-        files = await listDir(SLEEP_DIR);
-      } catch (e) {
-        return 0;
-      }
-      let n = 0;
-      for (const f of files) {
-        if (!PACK_RE.test(f.name)) continue;
-        const num = Number(f.name.slice(PACK_PREFIX.length, f.name.length - 4));
-        if (num > keepCount) {
-          await deletePath(SLEEP_DIR + '/' + f.name);
-          n++;
-        }
-      }
-      return n;
-    }
-
     // files: list of data file names to include; returns the problems to render.
     async function pickProblems(files, count, onProgress) {
       files = (files || []).filter((n) => typeof n === 'string' && n.length > 0);
@@ -765,9 +1099,9 @@
       count = clampPackSize(count);
       state.busy = true;
       try {
-        await ensureSleepDir();
-        const removed = await cleanPack(count);
-        if (removed > 0) onProgress({ phase: 'removed ' + removed + ' old images' });
+        // Moves the user's sleep folders out of the way first, so the first
+        // image write creates a fresh /.sleep/ holding nothing but the pack.
+        const prep = await prepareSleepFolders(onProgress);
         const problems = await pickProblems(files, count, onProgress);
         const screen = chosenScreen();
         const canvas = document.createElement('canvas');
@@ -779,7 +1113,7 @@
           await api.writeFile(SLEEP_DIR + '/' + packFileName(i), bytesToBase64(bmp));
           if (onImage && i === 0) onImage(problems[0], ctx, screen);
         }
-        return problems;
+        return { problems: problems, prep: prep };
       } finally {
         state.busy = false;
       }
@@ -801,7 +1135,7 @@
       statusLine.style.color = '';
       const count = clampPackSize(state.config.packSize);
       try {
-        const problems = await generate(files, count, (p) => {
+        const result = await generate(files, count, (p) => {
           if (p && p.phase) {
             let msg = p.phase;
             if (p.totalBytes) msg += ' — ' + (p.received / 1048576).toFixed(1) + ' MB / ' + (p.totalBytes / 1048576).toFixed(1) + ' MB, ' + p.problems + ' problems read';
@@ -809,7 +1143,14 @@
           }
         }, showPreview);
         saveConfig();
-        ok('Wrote ' + problems.length + ' images to /sleep/ (tsume-sleep-01.bmp … ' + packFileName(problems.length - 1) + ').');
+        const problems = result.problems;
+        let msg = 'Wrote ' + problems.length + ' images to /.sleep/ (tsume-sleep-01.bmp … ' + packFileName(problems.length - 1) + ').';
+        if (result.prep.backedUp.length > 0) {
+          msg += ' Your existing sleep folders were backed up: ' +
+            result.prep.backedUp.map((p) => p.from + '/ → ' + p.to + '/').join(', ') + '.';
+        }
+        if (result.prep.warnings.length > 0) msg += ' ' + result.prep.warnings.join(' ');
+        ok(msg);
       } catch (e) {
         err('Generate failed: ' + (e && e.message || e));
       } finally {
@@ -821,8 +1162,15 @@
       if (state.busy) return;
       state.busy = true;
       try {
-        const n = await cleanPack(0);
-        ok(n > 0 ? 'Deleted ' + n + ' images from /sleep/.' : 'No tsume-sleep images found in /sleep/.');
+        const r = await deletePack((msg) => busyMsg(msg + ' …'));
+        let msg = r.deleted > 0
+          ? 'Deleted ' + r.deleted + ' image' + (r.deleted === 1 ? '' : 's') + ' from /sleep/ and /.sleep/.'
+          : 'No tsume-sleep images found in /sleep/ or /.sleep/.';
+        if (r.restored.length > 0) {
+          msg += ' Backups restored: ' + r.restored.map((p) => p.from + '/ → ' + p.to + '/').join(', ') + '.';
+        }
+        if (r.warnings.length > 0) msg += ' ' + r.warnings.join(' ');
+        ok(msg);
       } catch (e) {
         err('Delete failed: ' + (e && e.message || e));
       } finally {
@@ -870,12 +1218,14 @@
       }
       if (!files || files.length === 0) files = checkedFiles();
       const count = clampPackSize(args && args.count != null ? args.count : state.config.packSize);
-      return generate(files, count, function () { /* no progress UI needed */ }).then(function (problems) {
-        return { written: problems.length };
+      return generate(files, count, function () { /* no progress UI needed */ }).then(function (result) {
+        return { written: result.problems.length, backedUp: result.prep.backedUp };
       });
     });
     api.registerAction('clean', function () {
-      return cleanPack(0).then(function (n) { return { deleted: n }; });
+      return deletePack().then(function (r) {
+        return { deleted: r.deleted, restored: r.restored, warnings: r.warnings };
+      });
     });
 
     // --- UI ------------------------------------------------------------------------
@@ -1005,7 +1355,7 @@
     previewWrap.hidden = true;
 
     const genButton = button('Generate pack', generatePack, 'margin-top:8px');
-    const delButton = button('Delete pack from /sleep/', cleanUp, 'margin-top:8px; margin-left:8px');
+    const delButton = button('Delete pack & restore backups', cleanUp, 'margin-top:8px; margin-left:8px');
 
     const sleepBmpWarn = el('p', { style: 'color:#a00' }, null);
     sleepBmpWarn.hidden = true;
@@ -1016,7 +1366,18 @@
     container.appendChild(el('p', {}, [
       'Random tsumeshogi problems as sleep screen images. The solution is printed ',
       el('i', { text: 'upside down' }, null),
-      ' at the bottom — flip the device over to read it. Images go to /sleep/, which the reader cycles through as the Custom sleep screen.'
+      ' at the bottom — flip the device over to read it. Images go to /.sleep/, which the reader cycles through as the Custom sleep screen.'
+    ], null));
+    container.appendChild(el('p', { style: 'color:#555; font-size:0.92em' }, [
+      'Your own sleep screens are kept: before a pack is written, existing ',
+      el('code', { text: '.sleep/' }, null), el('code', { text: 'sleep/' }, null), el('code', { text: '.sleep-overlay/' }, null),
+      ' or ', el('code', { text: 'sleep-overlay/' }, null),
+      ' folders that still contain other files are moved to ',
+      el('code', { text: '.sleep_backup/' }, null), el('code', { text: 'sleep_backup/' }, null), el('code', { text: '.sleep-overlay_backup/' }, null),
+      ' or ', el('code', { text: 'sleep-overlay_backup/' }, null),
+      ' — nothing in them is deleted. Deleting the pack moves those ',
+      el('code', { text: '_backup' }, null),
+      ' folders back to their original names.'
     ], null));
     container.appendChild(fileRow);
     container.appendChild(el('p', {}, [
@@ -1068,7 +1429,7 @@
         const rootFiles = await listDir('/');
         state.sleepBmp = rootFiles.some((f) => f.name === 'sleep.bmp');
         if (state.sleepBmp) {
-          sleepBmpWarn.textContent = 'A /sleep.bmp file exists: the reader always shows it instead of /sleep/ images. Delete or rename it in the file manager to use the pack.';
+          sleepBmpWarn.textContent = 'A /sleep.bmp file exists: the reader always shows it instead of the pack images in /.sleep/. Delete or rename it in the file manager to use the pack.';
           sleepBmpWarn.hidden = false;
         }
         const sleepScreen = await getSleepScreenSetting();

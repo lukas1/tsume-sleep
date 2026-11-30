@@ -1,6 +1,6 @@
 // node test/test.js — checks SFEN/PSN parsing, problem-pack selection, data-file
-// sampling, the BMP encoder, screen detection and validates every line of the
-// bundled data.
+// sampling, the BMP encoder, screen detection, sleep-folder planning and
+// validates every line of the bundled data.
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
@@ -237,6 +237,302 @@ assert.deepStrictEqual(c.screenSize('nonsense'), { w: 480, h: 800 });
   const g2 = new Uint8ClampedArray(4 * 4 * 4).fill(151);
   assert.strictEqual(c.encodeMonoBmp(g1, 4, 4)[62], 0x00);
   assert.strictEqual(c.encodeMonoBmp(g2, 4, 4)[62], 0xf0); // all four pixels of the bottom row white
+}
+
+// --- sleep folder planning ----------------------------------------------------
+
+// Build a snapshot tree from a list of absolute SD paths (files and dirs).
+function treeOf(paths) {
+  const t = {};
+  for (const p of paths) t[p] = { isDirectory: false };
+  for (const p of paths) {
+    if (paths.some((q) => q !== p && q.startsWith(p + '/'))) t[p].isDirectory = true;
+  }
+  return t;
+}
+
+// Replay a planned op list on a tree the way the device would, enforcing the
+// firmware's endpoint rules the planner must respect:
+//  - /delete removes files and empty folders (dot names allowed);
+//  - /mkdir creates one non-hidden folder whose parent exists;
+//  - /move moves a file into an existing folder that is not hidden,
+//    keeping the file name, and refuses when the target exists;
+//  - /rename renames a file within its folder to a non-hidden name;
+//  - plugin writes (sentinel) create the parent folder and the file;
+//  - copy (download + upload) moves a file into an existing folder, hidden
+//    or not.
+function applyOps(tree, ops) {
+  for (const op of ops) {
+    const parentOf = (p) => p.slice(0, p.lastIndexOf('/')) || '/';
+    switch (op.type) {
+      case 'rmfile':
+        if (!tree[op.path] || tree[op.path].isDirectory) throw new Error('rmfile: ' + op.path + ' is not a file');
+        delete tree[op.path];
+        break;
+      case 'rmdir':
+        if (!tree[op.path]) break; // device answers "not found": the executor skips
+        if (!tree[op.path].isDirectory) throw new Error('rmdir: ' + op.path + ' is a file');
+        if (c.treeList(tree, op.path).length > 0) throw new Error('rmdir: ' + op.path + ' is not empty');
+        delete tree[op.path];
+        break;
+      case 'mkdir':
+        if (c.isDotName(op.path)) throw new Error('mkdir of hidden folder: ' + op.path);
+        if (tree[op.path]) throw new Error('mkdir: ' + op.path + ' already exists');
+        if (parentOf(op.path) !== '/' && !tree[parentOf(op.path)]) throw new Error('mkdir: parent missing for ' + op.path);
+        tree[op.path] = { isDirectory: true };
+        break;
+      case 'sentinel':
+        if (tree[op.path]) throw new Error('sentinel: ' + op.path + ' already exists');
+        if (!tree[parentOf(op.path)]) tree[parentOf(op.path)] = { isDirectory: true };
+        tree[op.path] = { isDirectory: false };
+        break;
+      case 'move':
+        if (!tree[op.from] || tree[op.from].isDirectory) throw new Error('move: ' + op.from + ' is not a file');
+        if (c.isDotName(op.from)) throw new Error('move of hidden file: ' + op.from);
+        if (c.isDotName(op.to)) throw new Error('move into hidden folder: ' + op.to);
+        if (!tree[op.to] || !tree[op.to].isDirectory) throw new Error('move: destination missing ' + op.to);
+        if (tree[op.to + '/' + op.from.split('/').pop()]) throw new Error('move: target already exists ' + op.to + '/' + op.from.split('/').pop());
+        delete tree[op.from];
+        tree[op.to + '/' + op.from.split('/').pop()] = { isDirectory: false };
+        break;
+      case 'rename':
+        if (!tree[op.path] || tree[op.path].isDirectory) throw new Error('rename: ' + op.path + ' is not a file');
+        if (op.name.charAt(0) === '.') throw new Error('rename to hidden name: ' + op.name);
+        if (op.name.indexOf('/') !== -1) throw new Error('rename with path: ' + op.name);
+        if (tree[parentOf(op.path) + '/' + op.name]) throw new Error('rename: target exists ' + parentOf(op.path) + '/' + op.name);
+        delete tree[op.path];
+        tree[parentOf(op.path) + '/' + op.name] = { isDirectory: false };
+        break;
+      case 'copy':
+        if (!tree[op.from] || tree[op.from].isDirectory) throw new Error('copy: ' + op.from + ' is not a file');
+        if (!tree[op.to] || !tree[op.to].isDirectory) throw new Error('copy: destination missing ' + op.to);
+        delete tree[op.from];
+        tree[op.to + '/' + op.from.split('/').pop()] = { isDirectory: false };
+        break;
+      default:
+        throw new Error('unknown op: ' + op.type);
+    }
+  }
+}
+
+// Plan on a copy, replay the ops on the original tree, and check both end in
+// the same state (and that every op is legal for the device endpoints).
+function planAndSimulate(paths, planFn) {
+  const orig = treeOf(paths);
+  const work = JSON.parse(JSON.stringify(orig));
+  const r = planFn(work);
+  const sim = JSON.parse(JSON.stringify(orig));
+  applyOps(sim, r.ops);
+  assert.deepStrictEqual(sim, work, 'ops replayed on the original tree must reach the planner\'s final state');
+  return { plan: r, final: sim };
+}
+
+// tree helpers
+{ //
+  const t = treeOf(['/a', '/a/b.bmp', '/a/c', '/a/c/d.bmp']);
+  assert.deepStrictEqual(c.treeList(t, '/a'), [
+    { name: 'b.bmp', isDirectory: false },
+    { name: 'c', isDirectory: true }
+  ]);
+  assert.ok(c.treeExists(t, '/a/c/d.bmp'));
+  c.treeRemove(t, '/a/c');
+  assert.ok(!c.treeExists(t, '/a/c'));
+  c.treeAdd(t, '/x/y', true);
+  assert.strictEqual(c.treeList(t, '/x')[0].isDirectory, true);
+}
+assert.ok(c.isDotName('/.sleep'));
+assert.ok(c.isDotName('/.sleep_backup'));
+assert.ok(c.isDotName('/.sleep-overlay'));
+assert.ok(!c.isDotName('/sleep'));
+assert.ok(!c.isDotName('/sleep_backup'));
+assert.ok(!c.isDotName('/.sleep/sub')); // leaf decides
+assert.strictEqual(c.uniqueBackupName(treeOf(['/x', '/x/a (1).bmp']), '/x', 'a.bmp'), 'a (2).bmp');
+assert.strictEqual(c.uniqueBackupName(treeOf(['/x']), '/x', 'a.bmp'), 'a (1).bmp');
+assert.strictEqual(c.uniqueBackupName({}, '/x', 'README'), 'README (1)');
+assert.strictEqual(c.uniqueBackupName({}, '/x', 'a.bmp.bak'), 'a.bmp (1).bak');
+
+// generate: fresh card — only the (no-op) rmdir probes of the pack dirs
+{ //
+  const { plan, final } = planAndSimulate([], c.planGenerateSleepFolders);
+  assert.deepStrictEqual(plan.backedUp, []);
+  assert.deepStrictEqual(final, {});
+  const rd = plan.ops.filter((o) => o.type === 'rmdir').map((o) => o.path);
+  assert.deepStrictEqual(rd, ['/.sleep', '/sleep']);
+}
+// generate: old pack in /sleep (pre-.sleep plugin output) is removed, folder dropped
+{
+  const { plan, final } = planAndSimulate(
+    ['/sleep', '/sleep/tsume-sleep-01.bmp', '/sleep/tsume-sleep-02.bmp'], c.planGenerateSleepFolders);
+  assert.deepStrictEqual(plan.backedUp, []);
+  assert.deepStrictEqual(final, {});
+}
+// generate: pack in /.sleep is removed, folder dropped
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep', '/.sleep/tsume-sleep-01.bmp'], c.planGenerateSleepFolders);
+  assert.deepStrictEqual(final, {});
+}
+// generate: user images in /.sleep survive in .sleep_backup (hidden target:
+// sentinel + copy, no mkdir, no /move into the dot folder)
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/a.bmp', '/.sleep/b.png'],
+    c.planGenerateSleepFolders);
+  assert.deepStrictEqual(plan.backedUp, [{ from: '/.sleep', to: '/.sleep_backup' }]);
+  assert.deepStrictEqual(final, treeOf(['/.sleep_backup', '/.sleep_backup/a.bmp', '/.sleep_backup/b.png']));
+  const types = plan.ops.map((o) => o.type);
+  assert.ok(types.indexOf('mkdir') === -1, 'no mkdir for a hidden folder');
+  assert.ok(types.indexOf('move') === -1, 'no /move into a hidden folder');
+  const iSentinel = types.indexOf('sentinel');
+  const iFirstCopy = types.indexOf('copy');
+  assert.ok(iSentinel !== -1 && iSentinel < iFirstCopy, 'sentinel before the first copy into the new folder');
+  assert.deepStrictEqual(plan.ops[plan.ops.length - 1], { type: 'rmdir', path: '/.sleep' });
+  assert.strictEqual(plan.ops[plan.ops.length - 2].type, 'rmfile'); // sentinel removed last
+  assert.strictEqual(plan.ops[plan.ops.length - 2].path, '/.sleep_backup/' + c.BACKUP_KEEP_NAME);
+}
+// generate: user images in /sleep go to sleep_backup (plain mkdir + move)
+{
+  const { plan, final } = planAndSimulate(
+    ['/sleep', '/sleep/tsume-sleep-01.bmp', '/sleep/a.bmp'], c.planGenerateSleepFolders);
+  assert.deepStrictEqual(plan.backedUp, [{ from: '/sleep', to: '/sleep_backup' }]);
+  assert.deepStrictEqual(final, treeOf(['/sleep_backup', '/sleep_backup/a.bmp']));
+  const mk = plan.ops.find((o) => o.type === 'mkdir');
+  assert.ok(mk && mk.path === '/sleep_backup');
+  assert.ok(plan.ops.some((o) => o.type === 'move' && o.from === '/sleep/a.bmp' && o.to === '/sleep_backup'));
+}
+// generate: old pack and user images in both sleep dirs
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/a.bmp',
+     '/sleep', '/sleep/tsume-sleep-02.bmp', '/sleep/b.bmp'],
+    c.planGenerateSleepFolders);
+  assert.deepStrictEqual(plan.backedUp.map((p) => p.from), ['/.sleep', '/sleep']);
+  assert.deepStrictEqual(final, treeOf(['/.sleep_backup', '/.sleep_backup/a.bmp', '/sleep_backup', '/sleep_backup/b.bmp']));
+}
+// generate: overlay folders are backed up too, never cleaned for pack files
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep-overlay', '/.sleep-overlay/over.png',
+     '/sleep-overlay', '/sleep-overlay/over2.png',
+     '/.sleep', '/.sleep/tsume-sleep-01.bmp'],
+    c.planGenerateSleepFolders);
+  assert.deepStrictEqual(plan.backedUp.map((p) => p.from), ['/.sleep-overlay', '/sleep-overlay']);
+  assert.deepStrictEqual(final, treeOf([
+    '/.sleep-overlay_backup', '/.sleep-overlay_backup/over.png',
+    '/sleep-overlay_backup', '/sleep-overlay_backup/over2.png'
+  ]));
+}
+// generate: an existing backup is merged into, not recreated
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/b.bmp',
+     '/.sleep_backup', '/.sleep_backup/a.bmp'],
+    c.planGenerateSleepFolders);
+  assert.ok(!plan.ops.some((o) => o.type === 'mkdir' || o.type === 'sentinel'));
+  assert.deepStrictEqual(final, treeOf(['/.sleep_backup', '/.sleep_backup/a.bmp', '/.sleep_backup/b.bmp']));
+}
+// generate: same-named file in source and backup — both copies survive
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/a.bmp',
+     '/.sleep_backup', '/.sleep_backup/a.bmp'],
+    c.planGenerateSleepFolders);
+  assert.deepStrictEqual(final, treeOf(['/.sleep_backup', '/.sleep_backup/a.bmp', '/.sleep_backup/a (1).bmp']));
+  const rn = plan.ops.find((o) => o.type === 'rename');
+  assert.ok(rn && rn.path === '/.sleep/a.bmp' && rn.name === 'a (1).bmp');
+}
+// generate: subfolders are moved recursively and dropped when empty
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/sub', '/.sleep/sub/x.bmp'],
+    c.planGenerateSleepFolders);
+  assert.deepStrictEqual(final, treeOf(['/.sleep_backup', '/.sleep_backup/sub', '/.sleep_backup/sub/x.bmp']));
+  const rd = plan.ops.filter((o) => o.type === 'rmdir').map((o) => o.path);
+  assert.deepStrictEqual(rd, ['/sleep', '/.sleep/sub', '/.sleep']);
+}
+// generate: unrelated folders (including foreign *_backup folders) are untouched
+{
+  const { plan, final } = planAndSimulate(
+    ['/books', '/books/x.epub', '/books_backup', '/books_backup/y.epub',
+     '/.sleep', '/.sleep/tsume-sleep-01.bmp'],
+    c.planGenerateSleepFolders);
+  for (const o of plan.ops) {
+    assert.ok(o.path !== '/books' && o.path.indexOf('/books') !== 0 && o.path.indexOf('/books_backup') !== 0,
+      'ops touch unrelated folder: ' + JSON.stringify(o));
+  }
+  assert.ok(final['/books/x.epub'] && final['/books_backup/y.epub']);
+}
+
+// delete: pack in /.sleep, backup restored into it
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/tsume-sleep-02.bmp',
+     '/.sleep_backup', '/.sleep_backup/a.bmp'],
+    c.planDeleteSleepFolders);
+  assert.strictEqual(plan.deleted, 2);
+  assert.deepStrictEqual(plan.restored, [{ from: '/.sleep_backup', to: '/.sleep' }]);
+  assert.deepStrictEqual(final, treeOf(['/.sleep', '/.sleep/a.bmp']));
+}
+// delete: no backup — the pack dirs are simply cleaned up
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep', '/.sleep/tsume-sleep-01.bmp'], c.planDeleteSleepFolders);
+  assert.strictEqual(plan.deleted, 1);
+  assert.deepStrictEqual(plan.restored, []);
+  assert.deepStrictEqual(final, {});
+}
+// delete: user files left in /.sleep — folder stays, no restore
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/.sleep/a.bmp',
+     '/.sleep_backup', '/.sleep_backup/b.bmp'],
+    c.planDeleteSleepFolders);
+  assert.strictEqual(plan.deleted, 1);
+  assert.deepStrictEqual(plan.restored, []);
+  assert.deepStrictEqual(final, treeOf(['/.sleep', '/.sleep/a.bmp', '/.sleep_backup', '/.sleep_backup/b.bmp']));
+}
+// delete: several backups are all restored (hidden and plain)
+{
+  const { plan, final } = planAndSimulate(
+    ['/sleep', '/sleep/tsume-sleep-01.bmp',
+     '/.sleep_backup', '/.sleep_backup/a.bmp',
+     '/sleep_backup', '/sleep_backup/b.bmp',
+     '/.sleep-overlay_backup', '/.sleep-overlay_backup/c.png',
+     '/sleep-overlay_backup', '/sleep-overlay_backup/d.png'],
+    c.planDeleteSleepFolders);
+  assert.deepStrictEqual(plan.restored.map((p) => p.to),
+    ['/.sleep', '/sleep', '/.sleep-overlay', '/sleep-overlay']);
+  assert.deepStrictEqual(final, treeOf([
+    '/.sleep', '/.sleep/a.bmp',
+    '/sleep', '/sleep/b.bmp',
+    '/.sleep-overlay', '/.sleep-overlay/c.png',
+    '/sleep-overlay', '/sleep-overlay/d.png'
+  ]));
+}
+// delete: a foreign _backup folder (books_backup) is never renamed
+{
+  const { plan, final } = planAndSimulate(
+    ['/.sleep', '/.sleep/tsume-sleep-01.bmp', '/books_backup', '/books_backup/x.epub'],
+    c.planDeleteSleepFolders);
+  assert.deepStrictEqual(final, treeOf(['/books_backup', '/books_backup/x.epub']));
+}
+// delete: restoring into a folder that still has content merges (both copies kept)
+{
+  const { plan, final } = planAndSimulate(
+    ['/sleep', '/sleep/tsume-sleep-01.bmp',
+     '/.sleep', '/.sleep/a.bmp',
+     '/.sleep_backup', '/.sleep_backup/a.bmp'],
+    c.planDeleteSleepFolders);
+  // /sleep ended up empty -> restore runs; /.sleep kept its file and merged in
+  assert.deepStrictEqual(final, treeOf(['/.sleep', '/.sleep/a.bmp', '/.sleep/a (1).bmp']));
+}
+// delete: nothing anywhere — no restore, no state change
+{
+  const { plan, final } = planAndSimulate(
+    ['/books', '/books/x.epub'], c.planDeleteSleepFolders);
+  assert.strictEqual(plan.deleted, 0);
+  assert.deepStrictEqual(plan.restored, []);
+  assert.deepStrictEqual(final, treeOf(['/books', '/books/x.epub']));
 }
 
 // --- bundled data files: every line must parse ---------------------------------------
