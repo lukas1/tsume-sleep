@@ -5,9 +5,9 @@ tsumeshogi puzzle page — styled after a classic newspaper problem page — wit
 the solution printed **upside down** at the bottom, so you have to flip the
 device over to read it.
 
-Instead of one static image, it writes a *pack* of 1–100 images to `/sleep/`.
-The reader's **Custom** sleep screen picks a different image at random every
-time you sleep, so you get a fresh puzzle every lock.
+Instead of one static image, it writes a *pack* of 1–100 images to
+`/.sleep/`. The reader's **Custom** sleep screen picks a different image at
+random every time you sleep, so you get a fresh puzzle every lock.
 
 Made for the XTEINK X4 family (480x800) with support for X3 (528x792), EEGO
 A4 (552x768) and Metalio E-Ink 4 Plus (684x1216).
@@ -32,8 +32,10 @@ that folder in the reader's web file manager and upload the files into it.
 That's it. When the reader sleeps it now shows a random puzzle from the pack.
 Flip the reader over to read the solution.
 
-To remove the images: **Delete pack from /sleep/** (only this plugin's
-`tsume-sleep-NN.bmp` files are deleted, nothing else in `/sleep/`).
+To remove the images: **Delete pack & restore backups** (only this
+plugin's `tsume-sleep-NN.bmp` files are deleted, nothing else). If the
+pack was the only content of a sleep folder, any `*_backup/` folders the
+plugin made (see below) are moved back to their original names.
 
 ## What the plugin does
 
@@ -48,12 +50,42 @@ To remove the images: **Delete pack from /sleep/** (only this plugin's
   upside down.
 - Encodes the page as a 1-bit BMP with the exact screen dimensions of your
   device (auto-detected, overridable) and writes it to
-  `/sleep/tsume-sleep-NN.bmp` via the device's web API.
+  `/.sleep/tsume-sleep-NN.bmp` via the device's web API.
 
-The reader shows `/sleep.bmp` in preference to the `/sleep/` folder, so if you
-have a `sleep.bmp` at the card root the pack will not be used — the plugin
-warns about this on its page. The sleep screen must be set to **Custom**; if
-it isn't, the plugin offers a one-click fix.
+The reader cycles the valid images it finds in **both** `/.sleep/` and
+`/sleep/` (it prefers `/sleep.bmp` at the card root above both), so if you
+have other sleep images in either folder they show up alongside the pack —
+which is why the plugin moves them into backup folders (next section).
+If you have a `sleep.bmp` at the card root the pack will not be used; the
+plugin warns about this on its page. The sleep screen must be set to
+**Custom**; if it isn't, the plugin offers a one-click fix.
+
+## Sleep folders and backups
+
+The reader knows four sleep folders: `/.sleep/` and `/sleep/` (standard
+sleep screens) and `/.sleep-overlay/` and `/sleep-overlay/` (transparent
+sleep overlays). So that the pack gets a folder to itself and your own
+images are never lost, the plugin manages those folders:
+
+**When you generate a pack**, before any file is written the plugin:
+
+1. deletes old `tsume-sleep-NN.bmp` images from `/.sleep/` and `/sleep/`
+   (plugin versions before 0.5 wrote the pack to `/sleep/`), and removes a
+   folder if that left it empty — other files in the folder are never
+   touched;
+2. moves every one of the four folders that still contains other files
+   into a sibling with `_backup` appended: `/.sleep/` → `/.sleep_backup/`,
+   `/sleep/` → `/sleep_backup/`, `/.sleep-overlay/` →
+   `/.sleep-overlay_backup/`, `/sleep-overlay/` → `/sleep-overlay_backup/`.
+   Existing backups are merged into, and a same-named file keeps both
+   copies (the newcomer gets a ` (1)` suffix). Subfolders are moved along;
+3. writes the new pack into `/.sleep/`, creating the folder if needed.
+
+**When you delete the pack**, the `tsume-sleep-NN.bmp` files are removed
+from `/.sleep/` and `/sleep/`, and if that emptied one of them, the
+`_backup` folders are moved back to their original names. No folder with a
+`_backup` suffix other than those four is ever renamed (a `books_backup/`
+yours stays where it is).
 
 ## Data files
 
@@ -117,7 +149,8 @@ The plugin registers two actions for the CrossPoint job queue
   generate a pack from the given data files. Legacy `"types":[3,9]` /
   `"type":5` select the files whose mate length matches; without either the
   page's checkbox selection is used.
-- `{"plugin":"tsume-sleep","action":"clean"}` — delete the pack.
+- `{"plugin":"tsume-sleep","action":"clean"}` — delete the pack and restore
+  any `*_backup/` folders made by the plugin.
 
 ## Development
 

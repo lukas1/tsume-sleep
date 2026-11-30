@@ -1,9 +1,12 @@
 # tsume-sleep — CrossPoint tsumeshogi sleep screen plugin
 
 A CrossPoint browser plugin that writes random tsumeshogi puzzle pages to the
-`/sleep/` folder for the reader's Custom sleep screen. Each page is styled
+`/.sleep/` folder for the reader's Custom sleep screen. Each page is styled
 like a newspaper tsume problem, and the PSN solution is printed **upside
-down** at the bottom — flip the device over to read it.
+down** at the bottom — flip the device over to read it. Existing sleep
+folders (`.sleep/`, `sleep/`, `.sleep-overlay/`, `sleep-overlay/`) that hold
+your own images are backed up to `*_backup/` folders before a pack is
+written, and restored when the pack is deleted.
 
 - Plugin: [`tsume-sleep.crosspoint-plugin/`](tsume-sleep.crosspoint-plugin/) —
   pure JS + JSON + data files, no build step.

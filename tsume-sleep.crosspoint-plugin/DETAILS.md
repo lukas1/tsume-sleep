@@ -16,16 +16,19 @@ same code runs in the browser and under Node for tests
 
 Generation flow:
 
-1. `pickProblems(files, count)` — for each selected data file, stream
+1. `prepareSleepFolders()` — snapshot the SD card's sleep folders, plan the
+   cleanup/backup ops and execute them (see *Sleep folder management* below).
+2. `pickProblems(files, count)` — for each selected data file, stream
    `data/<file>` through the device's `/download?path=…` endpoint and
    reservoir-sample exactly `ceil(count / files)` problems per file. Lines
    are split on `\n`, parsed, and unparseable lines are skipped silently.
-2. `renderToCanvas(canvas, W, H, problem, opts)` — draws one page.
-3. `encodeMonoBmp(rgba, W, H)` — 1-bit BMP, bottom-up, palette 0 = black /
+3. `renderToCanvas(canvas, W, H, problem, opts)` — draws one page.
+4. `encodeMonoBmp(rgba, W, H)` — 1-bit BMP, bottom-up, palette 0 = black /
    1 = white, luminance threshold 150.
-4. `api.writeFile('/sleep/tsume-sleep-NN.bmp', base64)` — absolute paths pass
-   `protectedpaths::isPluginPath()`, so the plugin writes directly into the
-   sleep folder.
+5. `api.writeFile('/.sleep/tsume-sleep-NN.bmp', base64)` — absolute paths
+   pass `protectedpaths::isPluginPath()`, and the plugin write endpoint
+   creates missing parent folders, which is how the hidden `/.sleep/`
+   folder comes into existence (`/mkdir` refuses dot names).
 
 Nothing is written until the user presses **Generate pack** (or a `fill` job
 arrives). `config.json` is stored in the plugin folder and re-read on every
@@ -34,10 +37,59 @@ page load.
 ## Sleep screen behaviour (firmware)
 
 From `src/activities/boot_sleep/SleepActivity.cpp`: with `sleepScreen = 2`
-(Custom), the reader shows `/sleep.bmp` if it exists; otherwise it cycles the
-files in `/sleep/` at random (no immediate repeats). Images with the exact
-screen dimensions take the fast path — no scaling — which is why the pack is
+(Custom), the reader shows `/sleep.bmp` if it exists; otherwise it cycles a
+*random union* of the valid images found in **both** `/.sleep/` and `/sleep/`
+(no immediate repeats). Dot-named files inside those folders are skipped,
+and `/.sleep`-style hidden folders are listed even though the web file
+manager hides them. Transparent overlays use `/.sleep-overlay/` with
+`/sleep-overlay/` as legacy fallback. Images with the exact screen
+dimensions take the fast path — no scaling — which is why the pack is
 rendered at the detected native size.
+
+Because the two standard folders are *merged* by the reader, your own images
+in either one would show up alongside the pack. That is the whole reason
+for the backup step below.
+
+## Sleep folder management
+
+The firmware web API has no endpoint that renames or moves a *folder*
+(`/rename` and `/move` are file-only, and WebDAV `MOVE` refuses dot-named
+paths), and `/mkdir` refuses dot names. So the plugin treats folder moves
+as a *plan of primitive file ops* that the endpoints do support:
+
+| op | endpoint | notes |
+| --- | --- | --- |
+| `rmfile` | `POST /delete` | dot names allowed; "not found" is not an error |
+| `rmdir` | `POST /delete` | only empty folders; dot names allowed |
+| `mkdir` | `POST /mkdir` | one level, non-hidden names only |
+| `sentinel` | plugin write (`api.writeFile`) | writes a 1-byte `.tsume-sleep-keep` marker; the write endpoint auto-creates the parent — this is how hidden folders are created |
+| `move` | `POST /move` | file only; destination folder must exist and not be hidden |
+| `rename` | `POST /rename` | file only, within its folder; non-hidden names — used to disambiguate a name collision before a move |
+| `copy` | `GET /download` + `POST /upload?path=…&overwrite=1` | streamed through the browser (no size cap); used for files whose *destination* folder is hidden, which `/move` refuses |
+
+Planning (`planGenerateSleepFolders` / `planDeleteSleepFolders`, exported
+and unit-tested) works on a snapshot tree of the eight known folders and
+emits the ops in an order that always respects the endpoint rules — the
+destination folder exists before anything moves into it, the sentinel
+precedes the first `copy` into a hidden folder, and the marker is removed
+only after the last move. Nothing is ever deleted before it has been
+safely moved; a collision keeps both copies via a ` (1)`-style rename.
+
+Snapshot caveats (firmware behaviour): `GET /api/files` answers `200 []` for
+a missing folder exactly as for an empty one, and hides dot-named entries
+unless *Show hidden files* is on. So the plugin probes each of the eight
+known folder names directly instead of scanning the card root, and a folder
+that is empty or holds only hidden files is treated as empty. The one
+consequence: if a sleep folder contains *hidden files* the plugin cannot
+see, the final `rmdir` of that folder fails with "folder not empty" — the
+plugin then reports a warning and leaves those files exactly where they
+were (the reader skips dot-named files, so a leftover hidden file does not
+show up as a sleep screen). No user file is ever deleted in that situation.
+
+Delete/restore only runs when the pack was actually a folder's whole
+content: at least one of `/.sleep/` or `/sleep/` must have had pack images
+removed *and* been left empty. A `*_backup` folder with any other name
+(e.g. `books_backup/`) is never touched.
 
 ## Screen sizes
 
@@ -131,13 +183,16 @@ for the fast path.
 | Endpoint | Use |
 | --- | --- |
 | `GET /api/status` | device name for screen detection |
-| `GET /api/files?path=…` | list `/`, `/sleep`, plugin `data/` |
-| `GET /download?path=…` | stream data files for sampling (Content-Length gives the total) |
-| `POST /mkdir?name=…` | create `/sleep` if missing |
-| `POST /delete?path=…` | remove old pack files (only `tsume-sleep-\d{2}\.bmp`) |
+| `GET /api/files?path=…` | list the sleep folders and plugin `data/` (200 `[]` for missing *and* empty folders; dot entries hidden) |
+| `GET /download?path=…` | stream data files for sampling (Content-Length gives the total), and fetch a file for a `copy` into a hidden folder |
+| `POST /upload?path=…&overwrite=1` | put a `copy`ed file into a hidden destination folder (streamed, no size cap) |
+| `POST /move?path=…&dest=…` | move one file into a (non-hidden) folder during a backup/restore |
+| `POST /rename?path=…&name=…` | disambiguate a same-name collision before a move |
+| `POST /mkdir?name=…&path=…` | create a non-hidden backup folder |
+| `POST /delete?path=…` | remove old pack files, empty folders, and the `.tsume-sleep-keep` marker |
 | `GET /api/settings?keys=sleepScreen` | check the sleep screen mode |
 | `POST /api/settings` | one-click fix to `sleepScreen = 2` |
-| `POST /api/plugin-fs` | write `/sleep/*.bmp`, `config.json` and uploaded data files (via `api.writeFile`; 256 KB cap per file) |
+| `POST /api/plugin-fs` | write `/.sleep/*.bmp`, the `.tsume-sleep-keep` marker (parent folder auto-created), `config.json` and uploaded data files (via `api.writeFile`; 256 KB cap per file) |
 | `POST /api/fetch` | device-side download of imported data URLs (via `api.fetchToSd`) |
 
 ## Testing in the simulator
@@ -182,17 +237,21 @@ Transfer with `TAP` touches (e.g. `TAP:276,570` then `TAP:276,310` on
 Create Hotspot at its 552x768 layout) instead of `ENTER`.
 
 `test/sim-test.sh` automates build + hotspot + generate + dimension check for
-one board. To verify the sleep screen itself, run the same SD card once more
-with `…;1200:SLEEP;2600:SHOT:/tmp/sleep.bmp;…` after the AP wait — the
-firmware logs `Loading: /sleep/tsume-sleep-NN.bmp … drawing to 0 x 0` (exact
-screen size, no scaling) and the screenshot shows a random puzzle page;
-rotate the image 180° to read the solution. `tsume-sleep-05`, `-16`, … were
-observed across runs, confirming the pack cycles.
+one board (it verifies the pack lands in `.sleep/`). To verify the sleep
+screen itself, run the same SD card once more with `…;1200:SLEEP;2600:SHOT:/tmp/sleep.bmp;…`
+after the AP wait — the firmware logs `Loading: /.sleep/tsume-sleep-NN.bmp …
+drawing to 0 x 0` (exact screen size, no scaling) and the screenshot shows a
+random puzzle page; rotate the image 180° to read the solution.
+`tsume-sleep-05`, `-16`, … were observed across runs, confirming the pack
+cycles.
 
 Verified in the simulator: **X4** (480x800, plus the sleep screen), **X3**
 (528x792), **X4 Pro** (480x800), **EEGO A4** (552x768) — each reported its
 `/api/status` device name, auto-detected the right screen, and wrote a 20
-image pack of 1-bit BMPs at the native dimensions.
+image pack of 1-bit BMPs at the native dimensions. The backup/restore dance
+(user images pre-seeded in the sleep folders, then generate, inspect the
+`_backup/` folders, delete the pack, inspect the restored folders) was also
+verified on the X4 simulator.
 
 Unit tests: `node test/test.js` (parsing, sampling, encoder, mapping).
 Visual check: `test/preview.html` (serve the repo, e.g.
