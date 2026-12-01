@@ -1,0 +1,51 @@
+---
+name: tsume-sleep-verify
+description: "Run the tsume-sleep verification battery — syntax check, unit tests, Plugin Hub contract validator, verification ZIP audit. Use before every commit and release, and whenever plugin code, data or the manifest change."
+---
+
+# tsume-sleep verification battery
+
+Run from the repository root. All paths below are relative to it.
+
+1. Syntax check:
+
+   ```sh
+   node --check tsume-sleep.crosspoint-plugin/plugin.js
+   ```
+
+2. Unit tests — must pass; do not work around a failure:
+
+   ```sh
+   node test/test.js
+   ```
+
+3. Contract validation — builds a verification ZIP of exactly the manifest
+   `files` allowlist and byte-verifies every member. This is what CI runs:
+
+   ```sh
+   node tools/validate_plugin.mjs --zip dist/tsume-sleep-verify.zip
+   ```
+
+4. ZIP audit (before a release) — member set must equal
+   `<name>.crosspoint-plugin/` + the manifest files exactly:
+
+   ```sh
+   node tools/validate_plugin.mjs --list-zip dist/tsume-sleep-verify.zip
+   unzip -l dist/tsume-sleep-verify.zip
+   ```
+
+5. Release-day check — the tag being released must match the manifest version
+   (CI also runs this on tag pushes):
+
+   ```sh
+   node tools/validate_plugin.mjs --expect-tag vX.Y.Z
+   ```
+
+Failure handling:
+
+- A unit test failure is a real regression — fix the code, never the test
+  expectation unless the test is wrong.
+- A validator `[FAIL]` means the payload/manifest is inconsistent — fix it
+  before committing. Warnings like "files present in the payload but not
+  declared" are bugs too: every file in the payload must be declared in
+  `manifest.json`.
