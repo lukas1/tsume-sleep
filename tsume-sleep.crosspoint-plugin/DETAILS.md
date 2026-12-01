@@ -210,6 +210,10 @@ pip install platformio
 # SDL2: brew install sdl2 (macOS) / apt install libsdl2-dev (Debian/Ubuntu)
 # Chrome or Chromium for the CDP driver (or set CHROME_BIN to the binary)
 
+# machine-local settings (paths to the checkouts, pio, Chrome): copy
+# env.local.sh.example to env.local.sh, edit it, and source it before
+# running the simulator tooling — env.local.sh is gitignored
+
 # add the simulator environments to crosspoint-reader/platformio.ini
 # (see crosspoint-simulator/sample-platformio-macos.ini), then build:
 cd crosspoint-reader

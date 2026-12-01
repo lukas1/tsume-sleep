@@ -24,6 +24,9 @@ turn the device over to read it.
 - Tests: `node test/test.js`; visual preview: `test/preview.html`.
 - Contract validation: `node tools/validate_plugin.mjs --zip` (also runs in
   GitHub Actions on every push, PR and release).
+- Local simulator setup: copy [`env.local.sh.example`](env.local.sh.example)
+  to `env.local.sh`, fill in this machine's values, and `source env.local.sh`
+  before running the tooling (`env.local.sh` is gitignored).
 
 ## Publishing (Plugin Hub)
 

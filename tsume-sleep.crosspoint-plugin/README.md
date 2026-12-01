@@ -154,6 +154,9 @@ The plugin registers two actions for the CrossPoint job queue
 
 ## Development
 
+- Machine-local settings: copy `env.local.sh.example` to `env.local.sh` (gitignored),
+  fill in this machine's paths, and `source env.local.sh` before running the
+  simulator tooling — see the file's header for details.
 - `node test/test.js` — SFEN/PSN parsing, sampling, BMP encoder, screen
   mapping, sleep-folder planning/execution (ops replayed against a fake
   device that mirrors the firmware endpoints), and a headless render smoke
