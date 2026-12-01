@@ -8,6 +8,14 @@ folders (`.sleep/`, `sleep/`, `.sleep-overlay/`, `sleep-overlay/`) that hold
 your own images are backed up to `*_backup/` folders before a pack is
 written, and restored when the pack is deleted.
 
+## What the sleep screen looks like
+
+![Example generated puzzle page](assets/sleep-screen-example.png)
+
+A generated puzzle page at 480×800. The board and task line read normally;
+the PSN solution between the rules at the bottom is printed upside down —
+turn the device over to read it.
+
 - Plugin: [`tsume-sleep.crosspoint-plugin/`](tsume-sleep.crosspoint-plugin/) —
   pure JS + JSON + data files, no build step.
 - Docs: [`README.md`](tsume-sleep.crosspoint-plugin/README.md) (usage) and
