@@ -190,7 +190,7 @@ for the fast path.
 | `POST /rename?path=…&name=…` | disambiguate a same-name collision before a move |
 | `POST /mkdir?name=…&path=…` | create a non-hidden backup folder |
 | `POST /delete?path=…` | remove old pack files, empty folders, and the `.tsume-sleep-keep` marker |
-| `GET /api/settings?keys=sleepScreen` | check the sleep screen mode |
+| `GET /api/settings?keys=sleepScreen` | check the sleep screen mode (answers with an **array** of `{key, value, …}` descriptors — find the `sleepScreen` entry and read its `value`) |
 | `POST /api/settings` | one-click fix to `sleepScreen = 2` |
 | `POST /api/plugin-fs` | write `/.sleep/*.bmp`, the `.tsume-sleep-keep` marker (parent folder auto-created), `config.json` and uploaded data files (via `api.writeFile`; 256 KB cap per file) |
 | `POST /api/fetch` | device-side download of imported data URLs (via `api.fetchToSd`) |

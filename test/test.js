@@ -619,6 +619,24 @@ assert.strictEqual(c.uniqueBackupName({}, '/x', 'a.bmp.bak'), 'a.bmp (1).bak');
   console.log('render smoke test ok');
 }
 
+// --- sleep screen setting parsing ------------------------------------------------
+{
+  // The firmware answers GET /api/settings with an array of descriptors.
+  const doc = [
+    { key: 'sleepTimeoutMinutes', type: 'int', value: 10 },
+    { key: 'sleepScreen', type: 'enum', value: 2, options: ['Dark', 'Light', 'Custom'] }
+  ];
+  assert.strictEqual(c.sleepScreenValueFromSettings(doc), 2);
+  assert.strictEqual(c.sleepScreenValueFromSettings([{ key: 'sleepScreen', value: 4 }]), 4);
+  assert.strictEqual(c.sleepScreenValueFromSettings([]), null);
+  assert.strictEqual(c.sleepScreenValueFromSettings([{}, { key: 'other', value: 1 }]), null);
+  assert.strictEqual(c.sleepScreenValueFromSettings(null), null);
+  assert.strictEqual(c.sleepScreenValueFromSettings('nope'), null);
+  // A flat object (the shape the old code wrongly assumed) still parses.
+  assert.strictEqual(c.sleepScreenValueFromSettings({ sleepScreen: 2 }), 2);
+  assert.strictEqual(c.sleepScreenValueFromSettings({ other: 1 }), null);
+}
+
 // --- executor: the core executeFolderOps against a tree-backed device ---------
 
 // Emulates the firmware endpoints' observable behaviour (including their

@@ -819,6 +819,21 @@
     return warnings;
   }
 
+  // GET /api/settings (with or without ?keys=) always answers with a JSON
+  // array of descriptor objects ({key, name, type, value, ...}), never a flat
+  // object. This extracts the sleepScreen value from such a reply (and
+  // tolerates a flat object in case the API shape ever changes).
+  function sleepScreenValueFromSettings(doc) {
+    if (Array.isArray(doc)) {
+      const e = doc.find((x) => x && x.key === 'sleepScreen');
+      return e && e.value !== undefined ? e.value : null;
+    }
+    if (doc && typeof doc === 'object' && doc.sleepScreen !== undefined) {
+      return doc.sleepScreen;
+    }
+    return null;
+  }
+
   // ---------------------------------------------------------------------------
   // Exports for node (tests) and the browser (preview page)
   // ---------------------------------------------------------------------------
@@ -860,6 +875,7 @@
     planGenerateSleepFolders: planGenerateSleepFolders,
     planDeleteSleepFolders: planDeleteSleepFolders,
     executeFolderOps: executeFolderOps,
+    sleepScreenValueFromSettings: sleepScreenValueFromSettings,
     makeReservoir: makeReservoir,
     sampleProblems: sampleProblems,
     shuffle: shuffle,
@@ -944,7 +960,7 @@
       const r = await fetch('/api/settings?keys=sleepScreen');
       if (!r.ok) return null;
       const doc = await r.json();
-      return typeof doc === 'object' && doc ? doc.sleepScreen : null;
+      return sleepScreenValueFromSettings(doc);
     }
     async function setSleepScreenSetting(value) {
       const r = await fetch('/api/settings', {
