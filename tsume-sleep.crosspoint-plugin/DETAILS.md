@@ -206,8 +206,9 @@ way a user would use it.
 
 ```sh
 # one-time host deps
-brew install sdl2
-python3 -m pip install platformio
+pip install platformio
+# SDL2: brew install sdl2 (macOS) / apt install libsdl2-dev (Debian/Ubuntu)
+# Chrome or Chromium for the CDP driver (or set CHROME_BIN to the binary)
 
 # add the simulator environments to crosspoint-reader/platformio.ini
 # (see crosspoint-simulator/sample-platformio-macos.ini), then build:
@@ -218,7 +219,10 @@ pio run -e simulator_x4_pro        # X4 Pro, 480x800
 pio run -e simulator_eego_a4       # EEGO A4, 552x768
 
 # start the simulator with the plugin on a kept SD card and bring up the
-# web server via Home > File Transfer > Create Hotspot (scripted):
+# web server via Home > File Transfer > Create Hotspot (scripted);
+# the default layout is three sibling directories (crosspoint-reader,
+# crosspoint-simulator, tsume-sleep) — adjust paths or set
+# CROSSPOINT_FIRMWARE_DIR / CROSSPOINT_SIMULATOR_DIR otherwise:
 python3 ../crosspoint-simulator/tools/run_plugin.py \
   ../tsume-sleep/tsume-sleep.crosspoint-plugin --headless --sd /tmp/sim-sd \
   --program .pio/build/simulator/program \
@@ -237,7 +241,10 @@ Transfer with `TAP` touches (e.g. `TAP:276,570` then `TAP:276,310` on
 Create Hotspot at its 552x768 layout) instead of `ENTER`.
 
 `test/sim-test.sh` automates build + hotspot + generate + dimension check for
-one board (it verifies the pack lands in `.sleep/`). To verify the sleep
+one board (it verifies the pack lands in `.sleep/`). It is path-portable —
+see its header comment for the env vars (`CROSSPOINT_FIRMWARE_DIR`,
+`CROSSPOINT_SIMULATOR_DIR`, `PIO`, `SIM_PROGRAM`) — and keeps its scratch
+space in a temporary folder that is removed on exit. To verify the sleep
 screen itself, run the same SD card once more with `…;1200:SLEEP;2600:SHOT:/tmp/sleep.bmp;…`
 after the AP wait — the firmware logs `Loading: /.sleep/tsume-sleep-NN.bmp …
 drawing to 0 x 0` (exact screen size, no scaling) and the screenshot shows a

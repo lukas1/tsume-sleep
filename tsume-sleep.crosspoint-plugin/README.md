@@ -164,8 +164,13 @@ The plugin registers two actions for the CrossPoint job queue
 - `test/cdp-plugin.mjs <base-url> <plugin> <out-prefix>` — drives the real
   plugin page in headless Chrome over CDP: loads `/plugins`, screenshots it,
   clicks **Generate pack**, waits for the status line. Used for the
-  simulator runs below.
-- `test/sim-test.sh <env> <program-dir> <device> <w,h>` — build + run the
-  simulator, generate a pack through the browser, verify every file's
-  dimensions. Run from the firmware repo.
+  simulator runs below. Chrome is resolved via `$CHROME_BIN`, then `PATH`,
+  then platform defaults; the debug port is auto-picked (`$CDP_PORT` to
+  force one) and the profile is a temporary folder.
+- `test/sim-test.sh <env> <device> <w,h> [confirm-key] [port]` — build + run
+  the simulator, generate a pack through the browser, verify every file's
+  dimensions. Run from anywhere; it finds the firmware/simulator checkouts
+  next to this repo (or via `CROSSPOINT_FIRMWARE_DIR` /
+  `CROSSPOINT_SIMULATOR_DIR`) and the `pio` executable (or `$PIO`). See the
+  script's header comment for all options.
 - See `DETAILS.md` for the rendering and data pipeline.
