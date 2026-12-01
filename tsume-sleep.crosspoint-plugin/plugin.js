@@ -347,7 +347,7 @@
   }
 
   function drawHandLine(ctx, x0, x1, baseline, text, side, s) {
-    const size = Math.max(11, Math.round(15 * s));
+    const size = Math.max(11, Math.round(17 * s));
     const iconSize = Math.round(size * 1.25);
     const label = '持駒: ' + text;
     ctx.textBaseline = 'alphabetic';
