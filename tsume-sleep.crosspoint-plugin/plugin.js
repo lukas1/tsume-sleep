@@ -1164,7 +1164,12 @@
       return problems;
     }
 
-    async function generate(files, count, onProgress, onImage) {
+    // holdBusy: when true, generate() leaves state.busy set after it
+    // finishes so the caller can keep the flag across post-generation
+    // housekeeping (generatePack saves config and prints the status line);
+    // that caller then releases the flag in its own finally. Direct callers
+    // ('fill' job) pass nothing and get the flag released here.
+    async function generate(files, count, onProgress, onImage, holdBusy) {
       // Re-entrancy guard: a second generation (e.g. a 'fill' job arriving
       // while the UI's Generate pack is running) would interleave two runs
       // writing the same tsume-sleep-NN.bmp files. Reject instead.
@@ -1188,7 +1193,7 @@
         }
         return { problems: problems, prep: prep };
       } finally {
-        state.busy = false;
+        if (!holdBusy) state.busy = false;
       }
     }
 
@@ -1203,8 +1208,9 @@
         err('Tick at least one problem pack.');
         return;
       }
-      // state.busy is set by generate() itself (the re-entrancy guard);
-      // everything between here and the generate() call is synchronous.
+      // state.busy is set by generate() itself; we pass holdBusy so it stays
+      // set through the saveConfig + status line below and is released in
+      // the finally — no window where a second click is accepted.
       statusLine.textContent = '';
       statusLine.style.color = '';
       const count = clampPackSize(state.config.packSize);
@@ -1215,7 +1221,7 @@
             if (p.totalBytes) msg += ' — ' + (p.received / 1048576).toFixed(1) + ' MB / ' + (p.totalBytes / 1048576).toFixed(1) + ' MB, ' + p.problems + ' problems read';
             busyMsg(msg + ' …');
           }
-        }, showPreview);
+        }, showPreview, /* holdBusy */ true);
         saveConfig();
         const problems = result.problems;
         let msg = 'Wrote ' + problems.length + ' images to /.sleep/ (tsume-sleep-01.bmp … ' + packFileName(problems.length - 1) + ').';
