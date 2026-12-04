@@ -646,6 +646,68 @@ assert.strictEqual(c.uniqueBackupName({}, '/x', 'a.bmp.bak'), 'a.bmp (1).bak');
   console.log('render smoke test ok');
 }
 
+// --- solution layout: one source of truth for rules + text ------------------------
+
+{
+  // Same stub as the render smoke test.
+  const calls = [];
+  const ctx = {
+    canvas: {},
+    fillStyle: '', strokeStyle: '', font: '', textAlign: '', textBaseline: '',
+    lineWidth: 0, lineJoin: '', letterSpacing: '',
+    fillRect(x, y, w, h) { calls.push(['fillRect', x, y, w, h]); },
+    beginPath() { }, moveTo() { }, lineTo() { }, closePath() { }, fill() { }, stroke() { },
+    save() { }, restore() { }, translate() { }, rotate() { calls.push(['rotate']); }, scale() { },
+    fillText(t, x, y) { calls.push(['fillText', t, x, y, this.font]); },
+    measureText(t) { const m = /(\d+)\s*px/.exec(this.font); return { width: t.length * (m ? Number(m[1]) : 12) * 0.5 }; },
+    drawImage() { }, clearRect() { }
+  };
+  const mkMoves = (n) => Array.from({ length: n }, (_, i) => (i + 1) + 'a').join(' ');
+  const shortMoves = mkMoves(3);   // comfortably one line on every device
+  const longMoves = mkMoves(40);   // ~160 chars: cannot fit even at the min size
+  for (const [W, H] of [[480, 800], [528, 792], [552, 768]]) {
+    const s = W / 480;
+    const M = Math.round(20 * s);
+    const tag = W + 'x' + H + ': ';
+    for (const moves of [shortMoves, longMoves]) {
+      const layout = c.computeSolutionLayout(ctx, moves, W, M, s);
+      const isLong = moves === longMoves;
+      assert.strictEqual(layout.twoLine, isLong, tag + 'twoLine mismatch for ' + moves.length + ' chars');
+      assert.strictEqual(layout.bandHeight, Math.round((isLong ? 76 : 56) * s), tag + 'band height');
+      assert.strictEqual(layout.lines.length, isLong ? 2 : 1, tag + 'line count');
+      for (const l of layout.lines) {
+        assert.ok(l.size >= Math.max(9, Math.round(10 * s)), tag + 'line below min size');
+        assert.ok(l.text.length * l.size * 0.5 <= W - 2 * M - Math.round(8 * s),
+          tag + 'line overflows the band: ' + JSON.stringify(l));
+      }
+      // The renderer must place its rules and solution text from this layout.
+      calls.length = 0;
+      const line = fs.readFileSync(path.join(__dirname, '..', 'tsume-sleep.crosspoint-plugin', 'data', 'mate3.solutions'), 'utf8')
+        .split('\n').find((l) => l.trim());
+      const problem = c.parseLine(line);
+      problem.moves = moves;
+      c.renderPuzzle(ctx, W, H, problem, {});
+      const rects = calls.filter((c2) => c2[0] === 'fillRect');
+      assert.ok(rects.some((f) => f[2] === H - layout.bandHeight),
+        tag + 'no top rule at H - bandHeight (' + (H - layout.bandHeight) + ')');
+      assert.ok(rects.some((f) => f[2] === H - layout.bottomMargin),
+        tag + 'no bottom rule at H - bottomMargin (' + (H - layout.bottomMargin) + ')');
+      const solTexts = calls.filter((c2) => c2[0] === 'fillText' && layout.lines.some((l) => l.text === c2[1]));
+      assert.deepStrictEqual(solTexts.map((t) => t[1]), layout.lines.map((l) => l.text),
+        tag + 'rendered solution text differs from layout');
+      solTexts.forEach((t, i) => {
+        assert.strictEqual(Number(/(\d+)px/.exec(t[4])[1]), layout.lines[i].size,
+          tag + 'drawn font size differs from layout line ' + i);
+      });
+      if (isLong) {
+        assert.deepStrictEqual(solTexts.map((t) => t[3]), [-layout.lineGap, layout.lineGap],
+          tag + 'two-line solution not placed at ±lineGap');
+      }
+    }
+  }
+  console.log('solution layout test ok');
+}
+
 // --- task line follows the SFEN turn field --------------------------------------
 
 {

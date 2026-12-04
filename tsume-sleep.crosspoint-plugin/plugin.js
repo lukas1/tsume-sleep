@@ -394,41 +394,58 @@
     return size;
   }
 
-  // Solution text, rotated 180°: on the e-paper it looks upside down and runs
-  // right to left; flipping the device over makes it read normally.
-  function drawSolution(ctx, x0, x1, W, top, bottom, moves, s) {
-    const tokens = moves.split(' ');
-    const availW = x1 - x0 - Math.round(8 * s);
+  // Single source of truth for the solution band: whether the full line fits
+  // on one line, the band height (top rule measured from the page bottom) and
+  // the fitted text lines. renderPuzzle positions the rules and caption from
+  // this, drawSolution renders the lines from it — the two can't drift.
+  function computeSolutionLayout(ctx, moves, W, M, s) {
+    const availW = W - 2 * M - Math.round(8 * s);
+    const oneLineSize = Math.max(9, Math.round(16 * s));
     const maxSize = Math.max(12, Math.round(19 * s));
     const minSize = Math.max(9, Math.round(10 * s));
-    let lines;
     const full = 'Solution: ' + moves;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const fullSize = fitFont(ctx, full, SERIF, maxSize, minSize, availW);
-    if (fullSize >= Math.round(16 * s)) {
+    const twoLine = fullSize < oneLineSize;
+    let lines;
+    if (!twoLine) {
       lines = [{ text: full, size: fullSize }];
     } else {
       // Two lines: the prefix stays with the first half.
+      const tokens = moves.split(' ');
       const mid = Math.ceil(tokens.length / 2);
       const parts = ['Solution: ' + tokens.slice(0, mid).join(' '), tokens.slice(mid).join(' ')];
       lines = parts.map(function (t) {
         return { text: t, size: fitFont(ctx, t, SERIF, maxSize, minSize, availW) };
       });
     }
+    return {
+      twoLine: twoLine,
+      lines: lines,
+      bandHeight: Math.round((twoLine ? 76 : 56) * s), // top rule above the page bottom
+      bottomMargin: Math.round(16 * s),                // bottom rule above the page bottom
+      lineGap: Math.round(13 * s),                     // half-gap between the two lines
+      captionGap: Math.round(12 * s)                   // caption clearance above the top rule
+    };
+  }
+
+  // Solution text, rotated 180°: on the e-paper it looks upside down and runs
+  // right to left; flipping the device over makes it read normally.
+  function drawSolution(ctx, W, top, bottom, layout) {
     const midY = (top + bottom) / 2;
     ctx.save();
     ctx.translate(W / 2, midY);
     ctx.rotate(Math.PI);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    if (lines.length === 1) {
-      ctx.font = lines[0].size + 'px ' + SERIF;
-      ctx.fillText(lines[0].text, 0, 0);
+    if (layout.lines.length === 1) {
+      ctx.font = layout.lines[0].size + 'px ' + SERIF;
+      ctx.fillText(layout.lines[0].text, 0, 0);
     } else {
       for (let i = 0; i < 2; i++) {
-        ctx.font = lines[i].size + 'px ' + SERIF;
-        ctx.fillText(lines[i].text, 0, i === 0 ? -Math.round(13 * s) : Math.round(13 * s));
+        ctx.font = layout.lines[i].size + 'px ' + SERIF;
+        ctx.fillText(layout.lines[i].text, 0, i === 0 ? -layout.lineGap : layout.lineGap);
       }
     }
     ctx.restore();
@@ -498,22 +515,21 @@
     y += Math.round(16 * s);
 
     // Footer: task line, then the upside-down solution between two rules.
-    // A solution that wraps to two lines gets a taller band (same test as
-    // drawSolution: the full line must not fit at the one-line threshold).
-    ctx.font = Math.max(9, Math.round(16 * s)) + 'px ' + SERIF;
-    const twoLine = ctx.measureText('Solution: ' + problem.moves).width > (W - 2 * M - Math.round(8 * s));
-    const rule1 = H - Math.round((twoLine ? 76 : 56) * s);
-    const rule2 = H - Math.round(16 * s);
+    // The band height and the fitted lines come from the same layout the
+    // drawer uses, so the rules can never disagree with the text.
+    const sol = computeSolutionLayout(ctx, problem.moves, W, M, s);
+    const rule1 = H - sol.bandHeight;
+    const rule2 = H - sol.bottomMargin;
     const captionSize = Math.round(25 * s);
     ctx.font = 'bold ' + captionSize + 'px ' + SERIF;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    const captionBase = Math.min(rule1 - Math.round(12 * s), Math.round((y + rule1) / 2 + captionSize / 2));
+    const captionBase = Math.min(rule1 - sol.captionGap, Math.round((y + rule1) / 2 + captionSize / 2));
     // The task line names the side to move from the SFEN turn field:
     // b = black = sente, w = white = gote.
     ctx.fillText((problem.turn === 'w' ? 'Gote' : 'Sente') + ' to play and mate in ' + problem.mateIn, W / 2, captionBase);
     rule(ctx, M, W - M, rule1, 1);
-    if (showSolution) drawSolution(ctx, M, W - M, W, rule1, rule2, problem.moves, s);
+    if (showSolution) drawSolution(ctx, W, rule1, rule2, sol);
     rule(ctx, M, W - M, rule2, Math.max(2, Math.round(3 * s)));
   }
 
@@ -894,6 +910,7 @@
     SERIF: SERIF,
     CJK: CJK,
     renderPuzzle: renderPuzzle,
+    computeSolutionLayout: computeSolutionLayout,
     renderToCanvas: renderToCanvas,
     thresholdCanvas: thresholdCanvas,
     encodeMonoBmp: encodeMonoBmp,
