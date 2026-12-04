@@ -87,6 +87,11 @@ assert.strictEqual(c.packFileName(99), 'tsume-sleep-100.bmp');
 assert.ok(c.PACK_RE.test('tsume-sleep-07.bmp'));
 assert.ok(!c.PACK_RE.test('sleep-07.bmp'));
 assert.ok(!c.PACK_RE.test('tsume-sleep-1000.bmp'));
+// PACK_RE must match every name packFileName() can emit (incl. the
+// 3-digit tsume-sleep-100.bmp) — otherwise that file is orphaned forever.
+for (let i = 0; i < c.MAX_PACK; i++) {
+  assert.ok(c.PACK_RE.test(c.packFileName(i)), 'PACK_RE must match ' + c.packFileName(i));
+}
 assert.strictEqual(c.clampPackSize(101), 100);
 assert.strictEqual(c.clampPackSize(0), 1);
 assert.strictEqual(c.clampPackSize('abc'), 1);

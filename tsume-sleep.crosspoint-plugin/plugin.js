@@ -18,7 +18,10 @@
   // ---------------------------------------------------------------------------
 
   const PACK_PREFIX = 'tsume-sleep-';
-  const PACK_RE = /^tsume-sleep-\d{2}\.bmp$/;
+  // Two or three digits: packFileName() pads to 2 but MAX_PACK = 100 makes
+  // tsume-sleep-100.bmp the last legal name — the regex must match every
+  // name packFileName() can emit, or that image would be orphaned forever.
+  const PACK_RE = /^tsume-sleep-\d{2,3}\.bmp$/;
   const SLEEP_DIR = '/.sleep';
   const MIN_PACK = 1;
   const MAX_PACK = 100;
