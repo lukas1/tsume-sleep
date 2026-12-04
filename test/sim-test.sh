@@ -121,7 +121,10 @@ except Exception:
     print('(unreachable)')
 ")
 echo "device reported: $DEVICE (expected: $DEV)"
-[ "$DEVICE" = "$DEV" ] || echo "DEVICE MISMATCH"
+if [ "$DEVICE" != "$DEV" ]; then
+  echo "DEVICE MISMATCH" >&2
+  exit 1
+fi
 
 echo "=== generating pack via browser ==="
 node "$ROOT/test/cdp-plugin.mjs" "http://127.0.0.1:$PORT" tsume-sleep "$WORK/tsume-$ENV" 2>&1 | grep -E "^status:|^click:"
@@ -140,13 +143,16 @@ print(len(fs), Image.open(fs[0]).size[0], 'x', Image.open(fs[0]).size[1], Image.
 ")
 echo "pack files: $N; first file: $DIM"
 echo "expected size: $SIZE"
+# Exit non-zero on a size mismatch — printing "SIZE MISMATCH" alone would
+# let a wrong-screen run pass (set -e does not catch a printed string).
 python3 -c "
 from PIL import Image
-import glob
+import glob, sys
 fs = sorted(glob.glob('$SD/.sleep/tsume-sleep-*.bmp'))
 ok = all(Image.open(f).size == ($SIZE,) for f in fs)
 print('ALL FILES CORRECT SIZE' if ok else 'SIZE MISMATCH')
-"
+sys.exit(0 if ok else 1)
+" || { echo "dimension check failed" >&2; exit 1; }
 python3 -c "
 import os
 left = [d for d in ['sleep', '.sleep', '.sleep-overlay', 'sleep-overlay'] if os.path.isdir(os.path.join('$SD', d))]
