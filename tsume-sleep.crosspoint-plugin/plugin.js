@@ -178,8 +178,11 @@
   }
 
   // Data file name -> mate length in plies (sente-mate7.solutions -> 7).
+  // The number must not run into further digits: "mate130.solutions" is not
+  // a 13-mate pack (the lookahead stops the 1-2 digit match from silently
+  // truncating a longer number).
   function inferMateLength(fileName) {
-    const m = String(fileName).match(/mate\s?(\d{1,2})/i);
+    const m = String(fileName).match(/mate\s?(\d{1,2})(?!\d)/i);
     if (!m) return null;
     const n = Number(m[1]);
     return n >= 3 && n <= 13 && n % 2 === 1 ? n : null;

@@ -76,6 +76,9 @@ assert.strictEqual(c.inferMateLength('mate 7 .solutions'), 7);
 assert.strictEqual(c.inferMateLength('puzzles.solutions'), null);
 assert.strictEqual(c.inferMateLength('mate2.solutions'), null);  // even
 assert.strictEqual(c.inferMateLength('mate15.solutions'), null); // out of range
+assert.strictEqual(c.inferMateLength('mate130.solutions'), null); // no digit truncation
+assert.strictEqual(c.inferMateLength('mate130-collection.solutions'), null);
+assert.strictEqual(c.inferMateLength('mate13x.solutions'), 13); // non-digit boundary is fine
 // data file names accepted from data/ and from imports
 assert.ok(c.isValidDataFileName('mate3.solutions'));
 assert.ok(c.isValidDataFileName('Sente-Mate5.CSV'));
