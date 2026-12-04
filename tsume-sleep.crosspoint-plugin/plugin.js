@@ -1117,9 +1117,12 @@
       } catch (e) { /* first run */ }
     }
     function saveConfig() {
-      try {
-        api.writeFile(api.dir + '/config.json', bytesToBase64(new TextEncoder().encode(JSON.stringify(state.config))));
-      } catch (e) { console.warn('tsume-sleep: config save failed', e); }
+      // api.writeFile is asynchronous: a synchronous try/catch cannot see
+      // its rejection (an unhandled promise rejection instead). Chain the
+      // call so both synchronous throws and async failures are reported.
+      Promise.resolve()
+        .then(() => api.writeFile(api.dir + '/config.json', bytesToBase64(new TextEncoder().encode(JSON.stringify(state.config)))))
+        .catch((e) => console.warn('tsume-sleep: config save failed', e));
     }
 
     // --- generation -------------------------------------------------------------
