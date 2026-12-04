@@ -132,7 +132,9 @@ screen:
 
 The task line names the side to move from the SFEN turn field (`b` →
 "Sente to play…", `w` → "Gote to play…"); all bundled packs are
-sente-to-move, so they always read "Sente". The solution line is centred between the two rules and drawn with
+sente-to-move, so they always read "Sente".
+
+The solution line is centred between the two rules and drawn with
 `ctx.rotate(π)` about the band centre, so the whole image stays upright while
 only the moves are inverted. Long solutions wrap to two lines at the
 mid-token boundary, each line font-fitted independently; when that happens
