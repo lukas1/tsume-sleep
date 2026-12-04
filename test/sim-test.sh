@@ -145,12 +145,17 @@ echo "pack files: $N; first file: $DIM"
 echo "expected size: $SIZE"
 # Exit non-zero on a size mismatch — printing "SIZE MISMATCH" alone would
 # let a wrong-screen run pass (set -e does not catch a printed string).
+# An empty glob must also fail: all() over an empty list is True, so a run
+# that produced no images at all would otherwise "pass" this check.
 python3 -c "
 from PIL import Image
 import glob, sys
 fs = sorted(glob.glob('$SD/.sleep/tsume-sleep-*.bmp'))
+if not fs:
+    print('NO PACK FILES — generation produced nothing')
+    sys.exit(1)
 ok = all(Image.open(f).size == ($SIZE,) for f in fs)
-print('ALL FILES CORRECT SIZE' if ok else 'SIZE MISMATCH')
+print('ALL', len(fs), 'FILES CORRECT SIZE' if ok else 'SIZE MISMATCH')
 sys.exit(0 if ok else 1)
 " || { echo "dimension check failed" >&2; exit 1; }
 python3 -c "
