@@ -84,6 +84,9 @@
     const parts = String(sfen).trim().split(/\s+/);
     const rows = parts[0].split('/');
     if (parts.length < 3 || rows.length !== 9) throw new Error('not an SFEN: ' + sfen);
+    // Standard SFEN: the turn field is 'b' (black = sente) or 'w'
+    // (white = gote). Anything else is not a valid position.
+    if (parts[1] !== 'b' && parts[1] !== 'w') throw new Error('SFEN turn must be b (sente) or w (gote): ' + sfen);
     const board = [];
     for (let y = 0; y < 9; y++) {
       const row = [];
@@ -152,7 +155,7 @@
   }
 
   // One data line: "initial SFEN";"SFEN after mate";"PSN moves".
-  // Returns {sfen, board, senteHand, goteHand, moves, mateIn} or null.
+  // Returns {sfen, board, turn, senteHand, goteHand, moves, mateIn} or null.
   function parseLine(line) {
     const l = String(line).trim().replace(/\r$/, '');
     if (!l) return null;
@@ -170,6 +173,7 @@
     return {
       sfen: parts[0],
       board: sfen.board,
+      turn: sfen.turn,
       senteHand: sfen.senteHand,
       goteHand: sfen.goteHand,
       moves: moves.join(' '),
@@ -505,7 +509,9 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     const captionBase = Math.min(rule1 - Math.round(12 * s), Math.round((y + rule1) / 2 + captionSize / 2));
-    ctx.fillText('Sente to play and mate in ' + problem.mateIn, W / 2, captionBase);
+    // The task line names the side to move from the SFEN turn field:
+    // b = black = sente, w = white = gote.
+    ctx.fillText((problem.turn === 'w' ? 'Gote' : 'Sente') + ' to play and mate in ' + problem.mateIn, W / 2, captionBase);
     rule(ctx, M, W - M, rule1, 1);
     if (showSolution) drawSolution(ctx, M, W - M, W, rule1, rule2, problem.moves, s);
     rule(ctx, M, W - M, rule2, Math.max(2, Math.round(3 * s)));

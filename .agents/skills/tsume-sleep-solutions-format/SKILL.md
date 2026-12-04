@@ -16,8 +16,9 @@ One problem per line, three `"`-quoted fields separated by `";"`:
 ```
 
 - **SFEN**: standard shogi SFEN — 9 rows (uppercase sente, lowercase gote,
-  `+` prefix = promoted), side to move, then the hand part (sente hand, gote
-  hand; e.g. `b 2GS3Pnp -` = gote to move, sente holds 金2 銀 歩3). The board
+  `+` prefix = promoted), the turn field (`b` = black = sente to move,
+  `w` = white = gote to move), then the hand part (sente hand, gote
+  hand; e.g. `b 2GS3Pnp -` = sente to move, sente holds 金2 銀 歩3). The board
   rows are read as-is; sente is drawn at the bottom.
 - **final SFEN** (second column): not read by the plugin — the board rendered
   is always the initial position — but keep it so the file stays valid

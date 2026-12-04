@@ -44,7 +44,8 @@ plugin made (see below) are moved back to their original names.
   memory.
 - Draws each problem on a canvas: newspaper masthead, 9×9 board with printed
   coordinates, captured pieces (持駒) above and below, and the task line
-  "Sente to play and mate in N".
+  "Sente to play and mate in N" — the side follows the SFEN's turn field
+  (`b` = sente to move, `w` = gote to move).
 - Prints the PSN solution (e.g. `G*8c Kx8c N*7e K-9b +Rx8a`) between two rules at
   the bottom, **rotated 180°** so it reads normally only when the device is
   upside down.
@@ -116,8 +117,9 @@ Format (one problem per line, `";"`-separated, quoted):
 ```
 
 - SFEN: standard shogi SFEN — 9 rows of the position (uppercase sente,
-  lowercase gote, `+` prefix = promoted), then side to move, sente hand and
-  gote hand (e.g. `b 2GS3Pnp -` = gote to move, sente holds 2 金, 1 銀, 3 歩).
+  lowercase gote, `+` prefix = promoted), then the turn field (`b` = black =
+  sente to move, `w` = white = gote to move), sente hand and
+  gote hand (e.g. `b 2GS3Pnp -` = sente to move, sente holds 2 金, 1 銀, 3 歩).
 - The second column (final SFEN) is not read by the plugin — the board
   rendered is always the initial position — but keep it so the file stays
   a valid generator output.

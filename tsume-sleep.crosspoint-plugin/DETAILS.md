@@ -130,7 +130,9 @@ screen:
  └────────────────────────────┘
 ```
 
-The solution line is centred between the two rules and drawn with
+The task line names the side to move from the SFEN turn field (`b` →
+"Sente to play…", `w` → "Gote to play…"); all bundled packs are
+sente-to-move, so they always read "Sente". The solution line is centred between the two rules and drawn with
 `ctx.rotate(π)` about the band centre, so the whole image stays upright while
 only the moves are inverted. Long solutions wrap to two lines at the
 mid-token boundary, each line font-fitted independently; when that happens
@@ -151,8 +153,9 @@ devices.
 ```
 
 - SFEN: 9 rows from the gote perspective (top = rank a… row 0), uppercase
-  sente / lowercase gote pieces, `+` prefix for promotion, then side to move,
-  sente hand, gote hand, turn, move number.
+  sente / lowercase gote pieces, `+` prefix for promotion, then the turn
+  field (`b` = black = sente to move, `w` = white = gote to move),
+  sente hand, gote hand, move number.
 - The hand field `2GS3Pnp` means sente holds 2 金, 1 銀, 3 歩 and gote holds
   1 桂, 1 歩 (`-` = none).
 - The PSN move string is whitespace-separated: `[+]<piece><-|*|x><file><rank>[+]`

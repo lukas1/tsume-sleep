@@ -25,6 +25,11 @@ const startSfen = 'lns+R4l/1p1p5/p1pkppB1p/6p2/1R7/6P1P/P1PPnPS2/2+b1G1g2/L3K1sN
   const p2 = c.parseSfen('9/9/9/9/4k4/9/2P1P4/9/3K2R2 b - - 1 1');
   assert.strictEqual(p2.board[4][4], 'k');
   assert.strictEqual(p2.board[6][2], 'P');
+  // the turn field is standard SFEN: b = black = sente, w = white = gote
+  assert.strictEqual(p.turn, 'b');
+  assert.strictEqual(c.parseSfen('9/9/9/9/4k4/9/2P1P4/9/3K2R2 w - - 1 1').turn, 'w');
+  assert.throws(() => c.parseSfen('9/9/9/9/9/9/9/9/9 x - - 1 1'), /turn/); // not b/w
+  assert.throws(() => c.parseSfen('9/9/9/9/9/9/9/9/9 B - - 1 1'), /turn/); // case matters
   // hands: 2G S 3P are sente, n p are gote
   assert.strictEqual(p.senteHand, '金2 銀 歩3');
   assert.strictEqual(p.goteHand, '桂 歩');
@@ -59,8 +64,17 @@ const line = '"lns+R4l/1p1p5/p1pkppB1p/6p2/1R7/6P1P/P1PPnPS2/2+b1G1g2/L3K1sNL b 
   assert.strictEqual(p.moves, 'S*5b K-5d G*5e');
   assert.strictEqual(p.senteHand, '金2 銀 歩3');
   assert.strictEqual(p.goteHand, '桂 歩');
+  assert.strictEqual(p.turn, 'b');
   assert.ok(Array.isArray(p.board));
 }
+// a gote-to-move line parses and carries its turn through
+{
+  const pw = c.parseLine('"lns+R4l/1p1p5/p1pkppB1p/6p2/1R7/6P1P/P1PPnPS2/2+b1G1g2/L3K1sNL w 2GS3Pnp 51";"xxxx";"S*5b K-5d G*5e"');
+  assert.ok(pw, 'a w-turn line must parse');
+  assert.strictEqual(pw.turn, 'w');
+}
+// an invalid turn field makes the whole line unparseable
+assert.strictEqual(c.parseLine('"lns+R4l/1p1p5/p1pkppB1p/6p2/1R7/6P1P/P1PPnPS2/2+b1G1g2/L3K1sNL x 2GS3Pnp 51";"xxxx";"S*5b K-5d G*5e"'), null);
 assert.strictEqual(c.parseLine(''), null);
 assert.strictEqual(c.parseLine('no quotes here'), null);
 assert.strictEqual(c.parseLine('"a";"b"'), null);                    // 2 fields
@@ -554,12 +568,16 @@ assert.strictEqual(c.uniqueBackupName({}, '/x', 'a.bmp.bak'), 'a.bmp (1).bak');
     assert.ok(lines.length >= 2000, file + ': only ' + lines.length + ' lines');
     let bad = 0;
     const mateCounts = {};
+    const turnCounts = {};
     for (const l of lines) {
       const p = c.parseLine(l);
       if (!p) { bad++; if (bad < 3) console.error('BAD LINE in', file, ':', l.slice(0, 200)); continue; }
       mateCounts[p.mateIn] = (mateCounts[p.mateIn] || 0) + 1;
+      turnCounts[p.turn] = (turnCounts[p.turn] || 0) + 1;
     }
     assert.strictEqual(bad, 0, file + ': ' + bad + ' unparseable lines');
+    // The bundled packs are sente-to-move throughout (turn 'b').
+    assert.deepStrictEqual(turnCounts, { b: lines.length }, file + ': unexpected turn fields ' + JSON.stringify(turnCounts));
     // The file name is the target length: it may contain shorter mates (an
     // aimed-at-mate-N position that was actually a quicker mate), never longer
     // ones. Every length must be odd (sente to move).
@@ -596,6 +614,7 @@ assert.strictEqual(c.uniqueBackupName({}, '/x', 'a.bmp.bak'), 'a.bmp (1).bak');
   const line = fs.readFileSync(path.join(__dirname, '..', 'tsume-sleep.crosspoint-plugin', 'data', 'mate3.solutions'), 'utf8')
     .split('\n').find((l) => l.trim());
   const problem = c.parseLine(line);
+  assert.strictEqual(problem.turn, 'b');
   for (const [W, H] of [[480, 800], [528, 792], [552, 768]]) {
     calls.length = 0;
     c.renderPuzzle(ctx, W, H, problem, {});
@@ -625,6 +644,38 @@ assert.strictEqual(c.uniqueBackupName({}, '/x', 'a.bmp.bak'), 'a.bmp (1).bak');
     }
   }
   console.log('render smoke test ok');
+}
+
+// --- task line follows the SFEN turn field --------------------------------------
+
+{
+  const calls = [];
+  const ctx = {
+    canvas: {},
+    fillStyle: '', strokeStyle: '', font: '', textAlign: '', textBaseline: '',
+    lineWidth: 0, lineJoin: '', letterSpacing: '',
+    fillRect(x, y, w, h) { calls.push(['fillRect', x, y, w, h]); },
+    beginPath() { }, moveTo() { }, lineTo() { }, closePath() { }, fill() { }, stroke() { },
+    save() { }, restore() { }, translate() { }, rotate() { }, scale() { },
+    fillText(t, x, y) { calls.push(['fillText', t, x, y]); },
+    measureText(t) { const m = /(\d+)\s*px/.exec(this.font); return { width: t.length * (m ? Number(m[1]) : 12) * 0.5 }; },
+    drawImage() { }, clearRect() { }
+  };
+  const line = fs.readFileSync(path.join(__dirname, '..', 'tsume-sleep.crosspoint-plugin', 'data', 'mate3.solutions'), 'utf8')
+    .split('\n').find((l) => l.trim());
+  const problem = c.parseLine(line);
+  // b -> "Sente to play and mate in N"
+  calls.length = 0;
+  c.renderPuzzle(ctx, 480, 800, problem, {});
+  let texts = calls.filter((c2) => c2[0] === 'fillText').map((c2) => c2[1]);
+  assert.ok(texts.some((t) => t === 'Sente to play and mate in ' + problem.mateIn), 'b-turn: no sente task line');
+  assert.ok(!texts.some((t) => t.startsWith('Gote to play')), 'b-turn: gote caption leaked');
+  // w -> "Gote to play and mate in N"
+  calls.length = 0;
+  c.renderPuzzle(ctx, 480, 800, Object.assign({}, problem, { turn: 'w' }), {});
+  texts = calls.filter((c2) => c2[0] === 'fillText').map((c2) => c2[1]);
+  assert.ok(texts.some((t) => t === 'Gote to play and mate in ' + problem.mateIn), 'w-turn: no gote task line');
+  assert.ok(!texts.some((t) => t.startsWith('Sente to play')), 'w-turn: sente caption leaked');
 }
 
 // --- sleep screen setting parsing ------------------------------------------------
