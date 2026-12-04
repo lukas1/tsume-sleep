@@ -1305,7 +1305,8 @@
       fileRow.replaceChildren();
       for (const k in fileCheckboxes) delete fileCheckboxes[k];
       if (state.dataFiles.length === 0) {
-        fileRow.appendChild('No problem packs found. Put .solutions files into the data/ subfolder of this plugin (see the readme) or import one below.');
+        // appendChild() throws on a bare string — wrap it in a text node.
+        fileRow.appendChild(el('span', { text: 'No problem packs found. Put .solutions files into the data/ subfolder of this plugin (see the readme) or import one below.' }));
         return;
       }
       for (const f of state.dataFiles) fileRow.appendChild(fileCheckbox(f));
