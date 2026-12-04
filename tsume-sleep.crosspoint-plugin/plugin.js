@@ -1150,6 +1150,10 @@
     }
 
     async function generate(files, count, onProgress, onImage) {
+      // Re-entrancy guard: a second generation (e.g. a 'fill' job arriving
+      // while the UI's Generate pack is running) would interleave two runs
+      // writing the same tsume-sleep-NN.bmp files. Reject instead.
+      if (state.busy) throw new Error('tsume-sleep is busy — wait for the running generation to finish');
       count = clampPackSize(count);
       state.busy = true;
       try {
@@ -1184,7 +1188,8 @@
         err('Tick at least one problem pack.');
         return;
       }
-      state.busy = true;
+      // state.busy is set by generate() itself (the re-entrancy guard);
+      // everything between here and the generate() call is synchronous.
       statusLine.textContent = '';
       statusLine.style.color = '';
       const count = clampPackSize(state.config.packSize);
@@ -1276,10 +1281,15 @@
         return { written: result.problems.length, backedUp: result.prep.backedUp };
       });
     });
-    api.registerAction('clean', function () {
-      return deletePack().then(function (r) {
+    api.registerAction('clean', async function () {
+      if (state.busy) throw new Error('tsume-sleep is busy — wait for the running generation to finish');
+      state.busy = true;
+      try {
+        const r = await deletePack();
         return { deleted: r.deleted, restored: r.restored, warnings: r.warnings };
-      });
+      } finally {
+        state.busy = false;
+      }
     });
 
     // --- UI ------------------------------------------------------------------------
