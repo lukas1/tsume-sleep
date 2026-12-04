@@ -1054,9 +1054,12 @@
       },
       async copy(from, toDir) {
         // /move refuses hidden destination folders, so a file going into one
-        // travels through the browser: streamed download, then streamed
-        // upload (no size cap). The upload is a copy — the source must be
-        // deleted afterwards, which /move would have done atomically.
+        // travels through the browser: it is downloaded into memory (one
+        // Uint8Array) and uploaded as a single Blob. The whole file is
+        // buffered in the browser — fine for sleep-screen-sized images, but
+        // not a streaming pipe for arbitrarily large files. The upload is a
+        // copy — the source must be deleted afterwards, which /move would
+        // have done atomically.
         const dl = await fetch('/download?path=' + encodeURIComponent(from));
         if (!dl.ok) throw new Error('downloading ' + from + ': HTTP ' + dl.status);
         const bytes = new Uint8Array(await dl.arrayBuffer());

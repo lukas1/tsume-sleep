@@ -65,7 +65,7 @@ as a *plan of primitive file ops* that the endpoints do support:
 | `sentinel` | plugin write (`api.writeFile`) | writes a 1-byte `.tsume-sleep-keep` marker; the write endpoint auto-creates the parent — this is how hidden folders are created |
 | `move` | `POST /move` | file only; destination folder must exist and not be hidden |
 | `rename` | `POST /rename` | file only, within its folder; non-hidden names — used to disambiguate a name collision before a move |
-| `copy` | `GET /download` + `POST /upload?path=…&overwrite=1` | streamed through the browser (no size cap); used for files whose *destination* folder is hidden, which `/move` refuses |
+| `copy` | `GET /download` + `POST /upload?path=…&overwrite=1` | the browser downloads the file into memory and uploads it as one Blob — the whole file is buffered in the browser, which is fine for sleep-screen-sized images; used for files whose *destination* folder is hidden, which `/move` refuses |
 
 Planning (`planGenerateSleepFolders` / `planDeleteSleepFolders`, exported
 and unit-tested) works on a snapshot tree of the eight known folders and
@@ -185,7 +185,7 @@ for the fast path.
 | `GET /api/status` | device name for screen detection |
 | `GET /api/files?path=…` | list the sleep folders and plugin `data/` (200 `[]` for missing *and* empty folders; dot entries hidden) |
 | `GET /download?path=…` | stream data files for sampling (Content-Length gives the total), and fetch a file for a `copy` into a hidden folder |
-| `POST /upload?path=…&overwrite=1` | put a `copy`ed file into a hidden destination folder (streamed, no size cap) |
+| `POST /upload?path=…&overwrite=1` | put a `copy`ed file into a hidden destination folder (the browser buffers the whole file in memory before uploading — fine for sleep-screen-sized images) |
 | `POST /move?path=…&dest=…` | move one file into a (non-hidden) folder during a backup/restore |
 | `POST /rename?path=…&name=…` | disambiguate a same-name collision before a move |
 | `POST /mkdir?name=…&path=…` | create a non-hidden backup folder |
