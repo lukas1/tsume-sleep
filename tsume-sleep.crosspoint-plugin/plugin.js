@@ -399,6 +399,7 @@
   // the fitted text lines. renderPuzzle positions the rules and caption from
   // this, drawSolution renders the lines from it — the two can't drift.
   function computeSolutionLayout(ctx, moves, W, M, s) {
+    ctx.save(); // textAlign/textBaseline/font here are fit scratch — don't leak to the caller
     const availW = W - 2 * M - Math.round(8 * s);
     const oneLineSize = Math.max(9, Math.round(16 * s));
     const maxSize = Math.max(12, Math.round(19 * s));
@@ -420,7 +421,7 @@
         return { text: t, size: fitFont(ctx, t, SERIF, maxSize, minSize, availW) };
       });
     }
-    return {
+    const layout = {
       twoLine: twoLine,
       lines: lines,
       bandHeight: Math.round((twoLine ? 76 : 56) * s), // top rule above the page bottom
@@ -428,6 +429,8 @@
       lineGap: Math.round(13 * s),                     // half-gap between the two lines
       captionGap: Math.round(12 * s)                   // caption clearance above the top rule
     };
+    ctx.restore();
+    return layout;
   }
 
   // Solution text, rotated 180°: on the e-paper it looks upside down and runs

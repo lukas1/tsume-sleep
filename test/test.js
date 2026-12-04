@@ -702,6 +702,9 @@ assert.strictEqual(c.uniqueBackupName({}, '/x', 'a.bmp.bak'), 'a.bmp (1).bak');
       if (isLong) {
         assert.deepStrictEqual(solTexts.map((t) => t[3]), [-layout.lineGap, layout.lineGap],
           tag + 'two-line solution not placed at ±lineGap');
+      } else {
+        assert.deepStrictEqual(solTexts.map((t) => t[3]), [0],
+          tag + 'one-line solution not placed at band centre');
       }
     }
   }
