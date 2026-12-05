@@ -1,10 +1,11 @@
 # Plugin Hub publication checks.
 #
 # Runs the author-side contract validator (PLUGIN_HUB_CONTRACT.md) plus the
-# unit tests, a syntax check of plugin.js and a shellcheck lint of the shell
-# tooling, builds a verification ZIP of the declared install set and
-# inspects its members. When a release tag is pushed/published, the tag is
-# checked against the manifest version so immutable releases stay consistent.
+# unit tests, a syntax check of plugin.js, a shellcheck lint of the shell
+# tooling and the docs consistency checker, builds a verification ZIP of the
+# declared install set and inspects its members. When a release tag is
+# pushed/published, the tag is checked against the manifest version so
+# immutable releases stay consistent.
 name: Publish checks
 
 on:
@@ -35,6 +36,9 @@ jobs:
 
       - name: Unit tests
         run: node test/test.js
+
+      - name: Docs consistency
+        run: node tools/check_docs.mjs
 
       - name: Validate payload and build verification ZIP
         run: node tools/validate_plugin.mjs --zip dist/tsume-sleep-verify.zip

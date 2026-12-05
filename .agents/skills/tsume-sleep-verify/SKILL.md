@@ -1,6 +1,6 @@
 ---
 name: tsume-sleep-verify
-description: "Run the tsume-sleep verification battery — syntax check, shell-tooling lint, unit tests, Plugin Hub contract validator, verification ZIP audit. Use before every commit and release, and whenever plugin code, data or the manifest change."
+description: "Run the tsume-sleep verification battery — syntax check, shell-tooling lint, unit tests, docs consistency checker, Plugin Hub contract validator, verification ZIP audit. Use before every commit and release, and whenever plugin code, data or the manifest change."
 ---
 
 # tsume-sleep verification battery
@@ -29,14 +29,21 @@ up a change.
    node test/test.js
    ```
 
-4. Contract validation — builds a verification ZIP of exactly the manifest
+4. Docs consistency — release tag vs manifest, relative links/anchors, and
+   screen tables vs `plugin.js` (also runs in CI):
+
+   ```sh
+   node tools/check_docs.mjs
+   ```
+
+5. Contract validation — builds a verification ZIP of exactly the manifest
    `files` allowlist and byte-verifies every member. This is what CI runs:
 
    ```sh
    node tools/validate_plugin.mjs --zip dist/tsume-sleep-verify.zip
    ```
 
-5. ZIP audit (before a release) — member set must equal
+6. ZIP audit (before a release) — member set must equal
    `<name>.crosspoint-plugin/` + the manifest files exactly:
 
    ```sh
@@ -44,7 +51,7 @@ up a change.
    unzip -l dist/tsume-sleep-verify.zip
    ```
 
-6. Release-day check — the tag being released must match the manifest version
+7. Release-day check — the tag being released must match the manifest version
    (CI also runs this on tag pushes):
 
    ```sh

@@ -32,6 +32,7 @@ tooling works with defaults (sibling layout, `pio` from PATH, Chrome from PATH).
 node --check tsume-sleep.crosspoint-plugin/plugin.js   # syntax
 shellcheck test/sim-test.sh                            # shell tooling lint
 node test/test.js                                      # unit tests
+node tools/check_docs.mjs                              # docs consistency
 node tools/validate_plugin.mjs --zip dist/tsume-sleep-verify.zip  # contract + ZIP audit
 ```
 
@@ -53,9 +54,10 @@ and never ship. Do not put skills, docs or tooling inside the payload.
   installed users should receive gets a new version, a new tag and a new release.
 - Tags are immutable; never reuse or rewrite one. Releases are non-draft,
   non-prerelease, with no assets (the Hub pins the payload to the tag).
-- Docs stay consistent across the root `README.md`, the plugin `README.md` and
-  `DETAILS.md` (wording, custom-packs section, credits, release tag in the
-  publishing notes).
+- Docs follow one normative owner per fact: the plugin `README.md` and
+  `DETAILS.md` (payload) are canonical, the root `README.md` links to them,
+  skills carry procedures — see `tsume-sleep-docs-sync`. Machine-checked with
+  `node tools/check_docs.mjs` (release tag vs manifest, links, screen tables).
 - Commits: one logical change per commit, why-first message with test evidence
   (see `tsume-sleep-commit`). Push only when explicitly asked.
 - Review loop: after making any tracked-file change (code, CI, docs, skills,

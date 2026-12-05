@@ -22,8 +22,8 @@ is missing (package moved/updated), fall back to the summary below.
 - **Reviewers are read-only by design** (no shell). The parent session must
   close the executable-verification gap itself: run the `tsume-sleep-verify`
   battery (`node --check`, `shellcheck test/sim-test.sh`, `node test/test.js`,
-  `node tools/validate_plugin.mjs --zip ...`) plus anything the change calls
-  for, before committing review outcomes.
+  `node tools/check_docs.mjs`, `node tools/validate_plugin.mjs --zip ...`)
+  plus anything the change calls for, before committing review outcomes.
 - **Target the diff.** If work is already committed, review the commit range
   (`git show <sha>`); reviewers cannot run git, so the parent supplies the
   diff or reviews file state and states the limitation.

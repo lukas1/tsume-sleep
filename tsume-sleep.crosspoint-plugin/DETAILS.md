@@ -158,8 +158,9 @@ devices.
 
 - SFEN: 9 rows from the gote perspective (top = rank a… row 0), uppercase
   sente / lowercase gote pieces, `+` prefix for promotion, then the turn
-  field (`b` = black = sente to move, `w` = white = gote to move),
-  sente hand, gote hand, move number.
+  field (`b` = black = sente to move, `w` = white = gote to move), a single
+  case-split hand field (next bullet) and an optional, ignored trailing move
+  number (`51` in the example).
 - The hand field `2GS3Pnp` means sente holds 2 金, 1 銀, 3 歩 and gote holds
   1 桂, 1 歩 (`-` = none).
 - The PSN move string is whitespace-separated: `[+]<piece><-|*|x><file><rank>[+]`

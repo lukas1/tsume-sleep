@@ -118,8 +118,12 @@ Format (one problem per line, `";"`-separated, quoted):
 
 - SFEN: standard shogi SFEN — 9 rows of the position (uppercase sente,
   lowercase gote, `+` prefix = promoted), then the turn field (`b` = black =
-  sente to move, `w` = white = gote to move), sente hand and
-  gote hand (e.g. `b 2GS3Pnp -` = sente to move, sente holds 2 金, 1 銀, 3 歩).
+  sente to move, `w` = white = gote to move) and a **single hand field**: one
+  case-split string where uppercase letters are sente pieces and lowercase
+  are gote pieces, with an optional count before each piece (`2GS3Pnp` =
+  sente holds 2 金, 1 銀, 3 歩 and gote holds 1 桂, 1 歩; `-` = no pieces
+  at all). A trailing move number is allowed and ignored, e.g.
+  `b 2GS3Pnp 51`.
 - The second column (final SFEN) is not read by the plugin — the board
   rendered is always the initial position — but keep it so the file stays
   a valid generator output.
@@ -153,6 +157,11 @@ The plugin registers two actions for the CrossPoint job queue
   page's checkbox selection is used.
 - `{"plugin":"tsume-sleep","action":"clean"}` — delete the pack and restore
   any `*_backup/` folders made by the plugin.
+
+## Credits
+
+The problem dataset was originally published by Motohiro Isozaki (yaneurao):
+<https://yaneuraou.yaneu.com/2020-12-25/christmas-present/>
 
 ## Development
 

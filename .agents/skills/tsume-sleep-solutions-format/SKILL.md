@@ -1,57 +1,48 @@
 ---
 name: tsume-sleep-solutions-format
-description: "The tsume-sleep .solutions format and custom pack import — SFEN, PSN notation, naming conventions, 256 KB upload cap, checkbox auto-add. Use when converting a collection into the format or when working with data files and packs."
+description: "Convert a shogi collection into the tsume-sleep .solutions format — workflow, validation and import-route rules; the normative format spec lives in the plugin README. Use when converting a collection into the format or when working with data files and packs."
 ---
 
-# .solutions format and custom packs
+# .solutions conversion workflow
 
-All paths are relative to the repository root.
+The **normative specification** of the `.solutions` format — SFEN layout,
+turn field, hand encoding, PSN notation, naming convention and the import
+limits — lives in the payload README (it ships with the plugin, so it is the
+single source of truth). Read it before converting anything; do not restate
+or fork it here:
 
-## Format
+- `tsume-sleep.crosspoint-plugin/README.md` — section *Data files*
+- `tsume-sleep.crosspoint-plugin/DETAILS.md` — section *Data format*
 
-One problem per line, three `"`-quoted fields separated by `";"`:
+## Task notes (implementation quirks, not spec)
 
-```
-"initial SFEN";"final SFEN";"PSN solution moves"
-```
-
-- **SFEN**: standard shogi SFEN — 9 rows (uppercase sente, lowercase gote,
-  `+` prefix = promoted), the turn field (`b` = black = sente to move,
-  `w` = white = gote to move), then the hand part (sente hand, gote
-  hand; e.g. `b 2GS3Pnp -` = sente to move, sente holds 金2 銀 歩3). The board
-  rows are read as-is; sente is drawn at the bottom.
-- **final SFEN** (second column): not read by the plugin — the board rendered
-  is always the initial position — but keep it so the file stays valid
-  generator output.
-- **PSN solution**: whitespace-separated moves, e.g. `S*5b K-5d G*5e` —
-  `*` drop, `-` move, `x` capture, trailing `+` = promoted (drops never
-  promote). Parsed and validated on import; non-blank unparseable lines are
-  skipped and counted on generation, and the count is reported in the
-  generation status message.
-- **File names**: free — the checkbox is labelled with the file name (without
-  the extension). By convention they carry the mate length (`mate3.solutions`,
-  `sente-mate5.solutions`); `inferMateLength()` reads the odd number 3–13 from
-  the name and is used for the label and the legacy `types` job option.
 - Only `.solutions` and `.csv` files are picked up from `data/`
-  (`isValidDataFileName()`).
+  (`isValidDataFileName()` in `plugin.js`).
+- `inferMateLength()` in `plugin.js` reads an odd number 3–13 from the file
+  name; it feeds the checkbox label fallback and the legacy `types` job
+  option. The page always labels the *actual* solution length, so file naming
+  is a convention, not a requirement.
+- Unparseable non-blank lines are skipped and counted; the per-file count is
+  reported in the generation status message.
+- All bundled data uses `b` (sente to move); the caption follows the SFEN
+  turn field, so `w` problems are supported but untested in practice.
 
-## Import rules
+## Import routes
 
-- URL import (`fetchToSd`): any size — this is the route for full generator
-  files (~536k lines, 50–100 MB).
+- URL import (`fetchToSd`): any size — the route for full generator files
+  (~536k lines, 50–100 MB).
 - Local upload: capped at **256 KB** per file by the firmware plugin write
-  endpoint — larger files must use the URL import. Uploaded files become their
-  own checkbox (checked by default) like any other pack.
+  endpoint — recommend the URL import above that.
 
 ## Converting a collection
 
 When asked to convert a collection (PDF book, web page, spreadsheet, KIF or
 other notation) into this format:
 
-1. Normalize every problem to a 3-field quoted line, with a valid SFEN and
-   PSN (or derive one and say so — never invent moves).
-2. Keep a `mate-N`-style file name if the mate length is known; otherwise use a
-   descriptive name and note that the label will fall back to the actual
+1. Normalize every problem to the 3-field quoted line from the spec, with a
+   valid SFEN and PSN (or derive one and say so — never invent moves).
+2. Keep a `mate-N`-style file name if the mate length is known; otherwise use
+   a descriptive name and note that the label falls back to the actual
    solution length.
 3. Validate by running the unit tests (`node test/test.js`) and the simulator
    path (`tsume-sleep-simulator-test`) if the format or rendering changed.
