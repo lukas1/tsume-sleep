@@ -42,6 +42,7 @@ node tools/check_docs.mjs
   canonical owner **first**, then adjust any derivative summaries so they
   still describe the same behaviour (without copying whole sections).
 - Keep the release checklist invariant true: manifest version == tag ==
-  README publishing note (release-day; the checker enforces the README half).
+  release title == README publishing note (release-day; the checker enforces
+  the README half).
 - Prefer editing existing sections over adding parallel ones; keep the
   README formatting style (short intro, bold lead-ins, links between files).

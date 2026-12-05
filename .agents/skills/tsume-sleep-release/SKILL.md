@@ -36,7 +36,7 @@ empty (uncommitted work must be sorted out first).
    simulator, manual checks) to `/tmp/release-notes.md` and create the release:
 
    ```sh
-   gh release create vX.Y.Z --title "tsume shogi sleep screen X.Y.Z" \
+   gh release create vX.Y.Z --title "vX.Y.Z" \
      --notes-file /tmp/release-notes.md --target main
    ```
 
@@ -53,4 +53,8 @@ empty (uncommitted work must be sorted out first).
    The release must be non-draft, non-prerelease, and the tag must exist on
    the remote; CI must be green on the tag.
 
-Checklist at the end: manifest version == tag == README publishing notes == CI green.
+   The release title must equal the tag name exactly (e.g. `v0.5.1`);
+   check it in the `gh release view` output.
+
+Checklist at the end: manifest version == tag == release title ==
+README publishing notes == CI green.
