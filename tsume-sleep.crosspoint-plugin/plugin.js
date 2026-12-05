@@ -51,12 +51,28 @@
   };
   const DEFAULT_SCREEN = '480x800';
 
+  // Device string -> screen key, mirroring the "Screen sizes" table in
+  // DETAILS.md (the exact /api/status device strings). Keys are lowercase;
+  // matching is case-insensitive. Update this table and DETAILS.md together.
+  // Unknown or empty devices fall back to DEFAULT_SCREEN.
+  const DEVICE_SCREEN = {
+    'x4': '480x800',
+    'xteink_x4_pro': '480x800',
+    'xteink_x4_classic': '480x800',
+    'sticky': '480x800',
+    'm5stack_paper_mono': '480x800',
+    'metalio_eink4': '480x800',
+    'picco': '480x800',
+    'x3': '528x792',
+    'xteink_x3': '528x792',
+    'xteink_x3_uc8279': '528x792',
+    'eego_a4': '552x768',
+    'metalio_eink4_plus': '684x1216'
+  };
+
   function screenForDevice(device) {
     const d = String(device || '').toLowerCase();
-    if (d.indexOf('x3') !== -1) return '528x792';
-    if (d.indexOf('eego') !== -1 || d.indexOf('a4') !== -1) return '552x768';
-    if (d.indexOf('metalio') !== -1 && d.indexOf('plus') !== -1) return '684x1216';
-    return DEFAULT_SCREEN;
+    return DEVICE_SCREEN[d] || DEFAULT_SCREEN;
   }
 
   function screenSize(screenKey) {
@@ -273,6 +289,9 @@
     };
   }
 
+  // Streams the data file and reservoir-samples problems. Blank lines are
+  // legitimate; non-blank lines that fail to parse are counted (skipped) and
+  // reported back, so callers can surface them. Returns {items, skipped}.
   async function sampleProblems(url, count, onProgress) {
     count = clampPackSize(count);
     const r = await fetch(url, { cache: 'no-store' });
@@ -282,6 +301,7 @@
     const res = makeReservoir(count);
     let buf = '';
     let received = 0;
+    let skipped = 0;
     const totalBytes = Number(r.headers.get('content-length') || 0);
     const feed = (text) => {
       buf += text;
@@ -289,8 +309,10 @@
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
+        if (!line.trim()) continue; // blank/whitespace-only lines are legitimate
         const problem = parseLine(line);
         if (problem) res.add(problem);
+        else skipped++;
       }
     };
     while (true) {
@@ -298,11 +320,11 @@
       if (done) break;
       received += value.byteLength;
       feed(dec.decode(value, { stream: true }));
-      if (onProgress) onProgress({ received: received, totalBytes: totalBytes, problems: res.total });
+      if (onProgress) onProgress({ received: received, totalBytes: totalBytes, problems: res.total, skipped: skipped });
     }
     feed(dec.decode());
     if (res.items.length === 0) throw new Error('no valid problems found in data file');
-    return res.items;
+    return { items: res.items, skipped: skipped };
   }
 
   function shuffle(arr) {
@@ -810,42 +832,56 @@
   // because of files the listing cannot see).
   async function executeFolderOps(ops, onProgress, device) {
     const warnings = [];
-    for (let i = 0; i < ops.length; i++) {
-      const op = ops[i];
-      if (onProgress && (i === 0 || i % 4 === 0 || i === ops.length - 1)) onProgress(i + 1, ops.length, op);
-      switch (op.type) {
-        case 'rmfile': {
-          const r = await device.rmfile(op.path);
-          if (r === 'notEmpty') warnings.push(op.path + ': could not be deleted (not a file)');
-          break;
-        }
-        case 'rmdir': {
-          const r = await device.rmdir(op.path);
-          if (r === 'notEmpty') {
-            // Only hidden (dot) files the listing cannot see can hold a
-            // folder back; they stay where they are, so nothing is lost.
-            warnings.push(op.path + ' could not be removed (files the listing cannot see are still inside); its files were left in place');
+    // Sentinel files are transient — the plan removes them at the end — but a
+    // failing op in between would leave them behind forever, so track them
+    // and clean them up best-effort when an op throws.
+    const sentinels = [];
+    try {
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i];
+        if (onProgress && (i === 0 || i % 4 === 0 || i === ops.length - 1)) onProgress(i + 1, ops.length, op);
+        switch (op.type) {
+          case 'rmfile': {
+            const r = await device.rmfile(op.path);
+            if (r === 'notEmpty') warnings.push(op.path + ': could not be deleted (not a file)');
+            break;
           }
-          break;
+          case 'rmdir': {
+            const r = await device.rmdir(op.path);
+            if (r === 'notEmpty') {
+              // Only hidden (dot) files the listing cannot see can hold a
+              // folder back; they stay where they are, so nothing is lost.
+              warnings.push(op.path + ' could not be removed (files the listing cannot see are still inside); its files were left in place');
+            }
+            break;
+          }
+          case 'mkdir':
+            await device.mkdir(op.path);
+            break;
+          case 'sentinel':
+            await device.writeFile(op.path, 'eA=='); // 1 byte: "x"
+            sentinels.push(op.path);
+            break;
+          case 'move':
+            await device.move(op.from, op.to);
+            break;
+          case 'rename':
+            await device.rename(op.path, op.name);
+            break;
+          case 'copy':
+            await device.copy(op.from, op.to);
+            break;
+          default:
+            throw new Error('unknown folder op: ' + op.type);
         }
-        case 'mkdir':
-          await device.mkdir(op.path);
-          break;
-        case 'sentinel':
-          await device.writeFile(op.path, 'eA=='); // 1 byte: "x"
-          break;
-        case 'move':
-          await device.move(op.from, op.to);
-          break;
-        case 'rename':
-          await device.rename(op.path, op.name);
-          break;
-        case 'copy':
-          await device.copy(op.from, op.to);
-          break;
-        default:
-          throw new Error('unknown folder op: ' + op.type);
       }
+    } catch (e) {
+      // Best-effort: rmfile may answer 'missing'/'notEmpty' or throw — the
+      // original error is what matters, cleanup failures are swallowed.
+      for (const p of sentinels) {
+        try { await device.rmfile(p); } catch (_) { /* ignored */ }
+      }
+      throw e;
     }
     return warnings;
   }
@@ -1165,23 +1201,27 @@
       return screenSize(state.config.screen === 'auto' ? screenForDevice(state.device) : state.config.screen);
     }
 
-    // files: list of data file names to include; returns the problems to render.
+    // files: list of data file names to include. Returns
+    // {problems, skipped: [{file, skipped}]} — one entry per file that had
+    // non-blank unparseable lines.
     async function pickProblems(files, count, onProgress) {
       files = (files || []).filter((n) => typeof n === 'string' && n.length > 0);
       if (files.length === 0) throw new Error('no problem packs selected — tick at least one pack');
       const available = pickSources(state.dataFiles, files);
       const per = Math.ceil(count / available.length);
       const problems = [];
+      const skipped = [];
       for (const a of available) {
         onProgress({ file: a.name, received: 0, totalBytes: 0, problems: 0, phase: 'reading ' + a.name });
         const got = await sampleProblems(dataUrl(a.name), per, (p) => {
           onProgress(Object.assign({ file: a.name }, p, { phase: 'reading ' + a.name }));
         });
-        problems.push.apply(problems, got);
+        problems.push.apply(problems, got.items);
+        if (got.skipped > 0) skipped.push({ file: a.name, skipped: got.skipped });
       }
       shuffle(problems);
       problems.length = count;
-      return problems;
+      return { problems: problems, skipped: skipped };
     }
 
     // holdBusy: when true, generate() leaves state.busy set after it
@@ -1200,7 +1240,8 @@
         // Moves the user's sleep folders out of the way first, so the first
         // image write creates a fresh /.sleep/ holding nothing but the pack.
         const prep = await prepareSleepFolders(onProgress);
-        const problems = await pickProblems(files, count, onProgress);
+        const picked = await pickProblems(files, count, onProgress);
+        const problems = picked.problems;
         const screen = chosenScreen();
         const canvas = document.createElement('canvas');
         for (let i = 0; i < problems.length; i++) {
@@ -1211,7 +1252,7 @@
           await api.writeFile(SLEEP_DIR + '/' + packFileName(i), bytesToBase64(bmp));
           if (onImage && i === 0) onImage(problems[0], ctx, screen);
         }
-        return { problems: problems, prep: prep };
+        return { problems: problems, prep: prep, skipped: picked.skipped };
       } finally {
         if (!holdBusy) state.busy = false;
       }
@@ -1250,6 +1291,11 @@
             result.prep.backedUp.map((p) => p.from + '/ → ' + p.to + '/').join(', ') + '.';
         }
         if (result.prep.warnings.length > 0) msg += ' ' + result.prep.warnings.join(' ');
+        if (result.skipped.length > 0) {
+          msg += ' Skipped ' + result.skipped.map(function (s) {
+            return s.skipped + (s.skipped === 1 ? ' unparseable line in ' : ' unparseable lines in ') + s.file;
+          }).join('; ') + '.';
+        }
         ok(msg);
       } catch (e) {
         err('Generate failed: ' + (e && e.message || e));
@@ -1319,7 +1365,7 @@
       if (!files || files.length === 0) files = checkedFiles();
       const count = clampPackSize(args && args.count != null ? args.count : state.config.packSize);
       return generate(files, count, function () { /* no progress UI needed */ }).then(function (result) {
-        return { written: result.problems.length, backedUp: result.prep.backedUp };
+        return { written: result.problems.length, backedUp: result.prep.backedUp, skipped: result.skipped };
       });
     });
     api.registerAction('clean', async function () {

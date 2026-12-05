@@ -25,8 +25,9 @@ One problem per line, three `"`-quoted fields separated by `";"`:
   generator output.
 - **PSN solution**: whitespace-separated moves, e.g. `S*5b K-5d G*5e` —
   `*` drop, `-` move, `x` capture, trailing `+` = promoted (drops never
-  promote). Parsed and validated on import; unparseable lines are skipped
-  silently on generation.
+  promote). Parsed and validated on import; non-blank unparseable lines are
+  skipped and counted on generation, and the count is reported in the
+  generation status message.
 - **File names**: free — the checkbox is labelled with the file name (without
   the extension). By convention they carry the mate length (`mate3.solutions`,
   `sente-mate5.solutions`); `inferMateLength()` reads the odd number 3–13 from

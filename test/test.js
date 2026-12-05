@@ -187,6 +187,14 @@ assert.strictEqual(c.screenForDevice('metalio_eink4_plus'), '684x1216');
 assert.strictEqual(c.screenForDevice('picco'), '480x800');
 assert.strictEqual(c.screenForDevice('eego_a4'), '552x768');
 assert.strictEqual(c.screenForDevice(undefined), '480x800');
+// The lookup is an exact table, not a substring heuristic: strings that only
+// contain device-ish fragments must fall through to the default screen.
+assert.strictEqual(c.screenForDevice('foo_a4x'), '480x800');
+assert.strictEqual(c.screenForDevice('not-a-real-x3-device'), '480x800');
+assert.strictEqual(c.screenForDevice(''), '480x800');
+// Matching is case-insensitive.
+assert.strictEqual(c.screenForDevice('METALIO_EINK4_PLUS'), '684x1216');
+assert.strictEqual(c.screenForDevice('EEGO_A4'), '552x768');
 assert.deepStrictEqual(c.screenSize('528x792'), { w: 528, h: 792 });
 assert.deepStrictEqual(c.screenSize('nonsense'), { w: 480, h: 800 });
 
@@ -893,8 +901,63 @@ async function runExecutorTests() {
     catch (e) { threw = /unknown folder op/.test(e.message); }
     assert.ok(threw, 'unknown op must throw');
   }
+  // A failing op must not leave the transient sentinels behind: the plan for
+  // '/.sleep' with user files is sentinel -> copy(s) -> rmfile(sentinel) ->
+  // rmdir; fail the second copy and the sentinel written before it must be
+  // removed while the first copy stays in place.
+  {
+    const t = treeOf(['/.sleep', '/.sleep/a.bmp', '/.sleep/b.bmp']);
+    const device = makeTreeDevice(t);
+    const plan = c.planGenerateSleepFolders(JSON.parse(JSON.stringify(t)));
+    let copyCount = 0;
+    const origCopy = device.copy.bind(device);
+    device.copy = async (from, toDir) => {
+      copyCount++;
+      if (copyCount === 2) throw new Error('device: simulated failure');
+      return origCopy(from, toDir);
+    };
+    let threw = false;
+    try { await c.executeFolderOps(plan.ops, null, device); }
+    catch (e) { threw = /simulated failure/.test(e.message); }
+    assert.ok(threw, 'the device error must propagate');
+    for (const p of Object.keys(device.tree)) {
+      assert.ok(p.indexOf(c.BACKUP_KEEP_NAME) === -1, 'sentinel must be cleaned up: ' + p);
+    }
+    assert.ok(device.tree['/.sleep_backup/a.bmp'], 'the first copied file must stay in place');
+  }
+}
+
+// --- sampleProblems: skipped-line counting ---------------------------------------
+
+// sampleProblems streams via fetch; stub global.fetch with a fake reader and
+// check that non-blank unparseable lines are counted while blanks are not.
+async function runSampleProblemsTests() {
+  const goodLine = '"lns+R4l/1p1p5/p1pkppB1p/6p2/1R7/6P1P/P1PPnPS2/2+b1G1g2/L3K1sNL b 2GS3Pnp 51";"xxxx";"S*5b K-5d G*5e"';
+  const body = [goodLine, '', '   ', 'not a problem', 'also;;bad', goodLine, ''].join('\n') + '\n';
+  const origFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    headers: { get: () => null },
+    body: {
+      getReader: () => {
+        const bytes = new TextEncoder().encode(body);
+        let done = false;
+        return { read: async () => done ? { done: true, value: undefined } : (done = true, { done: false, value: bytes }) };
+      }
+    }
+  });
+  try {
+    const progress = [];
+    const r = await c.sampleProblems('http://fake/mate3.solutions', 10, (p) => progress.push(p));
+    assert.strictEqual(r.items.length, 2, 'both valid lines must be sampled');
+    assert.strictEqual(r.skipped, 2, 'only the two non-blank unparseable lines count');
+    assert.ok(progress.length >= 1 && progress[0].skipped !== undefined, 'onProgress payload carries skipped');
+  } finally {
+    global.fetch = origFetch;
+  }
 }
 
 runExecutorTests()
+  .then(runSampleProblemsTests)
   .then(() => console.log('ok'))
   .catch((e) => { console.error(e && e.message ? e.message : e); process.exit(1); });

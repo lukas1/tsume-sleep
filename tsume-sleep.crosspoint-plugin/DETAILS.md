@@ -21,7 +21,8 @@ Generation flow:
 2. `pickProblems(files, count)` — for each selected data file, stream
    `data/<file>` through the device's `/download?path=…` endpoint and
    reservoir-sample exactly `ceil(count / files)` problems per file. Lines
-   are split on `\n`, parsed, and unparseable lines are skipped silently.
+   are split on `\n`, parsed, and non-blank unparseable lines are skipped and
+   counted — the per-file counts are reported in the generation status message.
 3. `renderToCanvas(canvas, W, H, problem, opts)` — draws one page.
 4. `encodeMonoBmp(rgba, W, H)` — 1-bit BMP, bottom-up, palette 0 = black /
    1 = white, luminance threshold 150.
