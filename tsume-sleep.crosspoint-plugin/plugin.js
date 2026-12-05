@@ -291,7 +291,9 @@
 
   // Streams the data file and reservoir-samples problems. Blank lines are
   // legitimate; non-blank lines that fail to parse are counted (skipped) and
-  // reported back, so callers can surface them. Returns {items, skipped}.
+  // reported back, so callers can surface them. Returns {items, total,
+  // skipped}: total is the true number of problems in the file (the reservoir
+  // may hold fewer than total when total > count).
   async function sampleProblems(url, count, onProgress) {
     count = clampPackSize(count);
     const r = await fetch(url, { cache: 'no-store' });
@@ -331,7 +333,7 @@
       else skipped++;
     }
     if (res.items.length === 0) throw new Error('no valid problems found in data file');
-    return { items: res.items, skipped: skipped };
+    return { items: res.items, total: res.total, skipped: skipped };
   }
 
   function shuffle(arr) {
@@ -344,8 +346,56 @@
     return arr;
   }
 
+  // Size-weighted allocation for pickProblems: each file gets a share of
+  // `count` proportional to the number of problems actually sampled from it
+  // (largest-remainder method), capped at that count, with any surplus
+  // redistributed to files that still have room. Replaces the old uniform
+  // ceil(count / k) quota, which over-represented small packs and stranded
+  // unused quota when a small pack ran dry (review bug 8).
+  function allocateProportional(sizes, count) {
+    const quotas = sizes.map(function () { return 0; });
+    const total = sizes.reduce(function (a, b) { return a + b; }, 0);
+    count = Math.max(0, Math.floor(Number(count)) || 0);
+    if (total === 0) return quotas;
+    if (count >= total) {
+      // The packs together hold no more problems than requested: everyone
+      // contributes everything it has; the rest is a legitimate shortfall
+      // (the caller generates a smaller pack, never padded).
+      for (let i = 0; i < sizes.length; i++) quotas[i] = sizes[i];
+      return quotas;
+    }
+    let remaining = count;
+    let active = [];
+    for (let i = 0; i < sizes.length; i++) if (sizes[i] > 0) active.push(i);
+    while (remaining > 0 && active.length > 0) {
+      const activeTotal = active.reduce(function (a, i) { return a + sizes[i]; }, 0);
+      let assigned = 0;
+      const order = [];
+      for (const i of active) {
+        const exact = (remaining * sizes[i]) / activeTotal;
+        const base = Math.min(sizes[i], Math.floor(exact));
+        quotas[i] += base;
+        assigned += base;
+        order.push({ i: i, frac: exact - Math.floor(exact) });
+      }
+      // Hand out the leftover units by largest remainder, never past a file's
+      // size. One pass always suffices while remaining < activeTotal: in that
+      // regime no base pass reaches a file's size (every exact < size), and the
+      // fractional parts sum to exactly the leftover while each staying below 1,
+      // so fewer units remain than files with room.
+      order.sort(function (a, b) { return b.frac - a.frac || a.i - b.i; });
+      for (const o of order) {
+        if (assigned >= remaining) break;
+        if (quotas[o.i] < sizes[o.i]) { quotas[o.i] += 1; assigned += 1; }
+      }
+      active = active.filter(function (i) { return quotas[i] < sizes[i]; });
+      remaining -= assigned;
+    }
+    return quotas;
+  }
+
   // Fit a sampled pool to the pack size: shuffle, and trim when the pool is
-  // oversized (per-file sampling rounds up). A shortfall is never padded:
+  // oversized. A shortfall is never padded:
   // when the packs hold fewer parseable puzzles than requested (a one-puzzle
   // file asked for size 3, custom lines rejected by the strict SFEN turn
   // validation), the caller generates exactly the available puzzles. Padding
@@ -1001,6 +1051,7 @@
     makeReservoir: makeReservoir,
     sampleProblems: sampleProblems,
     shuffle: shuffle,
+    allocateProportional: allocateProportional,
     fitPool: fitPool,
     SERIF: SERIF,
     CJK: CJK,
@@ -1264,16 +1315,29 @@
       files = (files || []).filter((n) => typeof n === 'string' && n.length > 0);
       if (files.length === 0) throw new Error('no problem packs selected — tick at least one pack');
       const available = pickSources(state.dataFiles, files);
-      const per = Math.ceil(count / available.length);
-      const problems = [];
+      // Sample every file once with a reservoir as large as the whole pack:
+      // no file's share can exceed `count`, so trimming any file's sample to
+      // a smaller share keeps it a uniform sample of that file. Weighting the
+      // shares by the true per-file problem counts (the reservoirs' totals,
+      // not the capped sample sizes) keeps the mix proportional to pack size
+      // (see allocateProportional) instead of over-representing small packs
+      // and stranding quota when one runs dry. A quota never exceeds a file's
+      // sample: quotas are capped at each file's size and at `count`, and the
+      // sample holds min(size, count) items.
+      const sampled = [];
       const skipped = [];
       for (const a of available) {
         onProgress({ file: a.name, received: 0, totalBytes: 0, problems: 0, phase: 'reading ' + a.name });
-        const got = await sampleProblems(dataUrl(a.name), per, (p) => {
+        const got = await sampleProblems(dataUrl(a.name), count, (p) => {
           onProgress(Object.assign({ file: a.name }, p, { phase: 'reading ' + a.name }));
         });
-        problems.push.apply(problems, got.items);
+        sampled.push(got);
         if (got.skipped > 0) skipped.push({ file: a.name, skipped: got.skipped });
+      }
+      const quotas = allocateProportional(sampled.map((got) => got.total), count);
+      const problems = [];
+      for (let i = 0; i < sampled.length; i++) {
+        if (quotas[i] > 0) problems.push.apply(problems, shuffle(sampled[i].items.slice()).slice(0, quotas[i]));
       }
       // Fit the pool to the pack size: shuffle and trim, never pad — a
       // shortfall yields a smaller pack, generated safely before any sleep

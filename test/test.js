@@ -1016,6 +1016,7 @@ async function runSampleProblemsTests() {
     const { r, progress } = await sampleWithBody(body);
     assert.strictEqual(r.items.length, 2, 'both valid lines must be sampled');
     assert.strictEqual(r.skipped, 2, 'only the two non-blank unparseable lines count');
+    assert.strictEqual(r.total, 2, 'total counts every valid problem in the file');
     // The stub delivers the whole body in one chunk, so the single progress
     // callback fires after every line has been parsed: skipped is already 2.
     assert.strictEqual(progress[0].skipped, 2, 'single-chunk progress payload carries the final skipped count');
@@ -1034,6 +1035,16 @@ async function runSampleProblemsTests() {
     const { r } = await sampleWithBody(body);
     assert.strictEqual(r.items.length, 2, 'a valid final line without a newline is sampled');
     assert.strictEqual(r.skipped, 0, 'nothing is skipped');
+    assert.strictEqual(r.total, 2, 'the un-newlined tail counts toward the total');
+  }
+  {
+    // total is the true problem count even when the reservoir caps the items:
+    // pickProblems weights shares by total, not by items.length.
+    const lines = [];
+    for (let i = 0; i < 15; i++) lines.push(goodLine);
+    const { r } = await sampleWithBody(lines.join('\n') + '\n');
+    assert.strictEqual(r.items.length, 10, 'the reservoir holds at most the requested count');
+    assert.strictEqual(r.total, 15, 'total reports every valid problem, beyond the reservoir size');
   }
 }
 
@@ -1057,6 +1068,59 @@ async function runSampleProblemsTests() {
 
   const exact = c.fitPool([{ id: 1 }, { id: 2 }], 2);
   assert.strictEqual(exact.length, 2, 'an exact pool passes through');
+}
+
+// --- allocateProportional: size-weighted shares, never over-representing -------
+
+// pickProblems used to give every selected file the same quota of
+// ceil(count / k): small packs were over-represented and a small pack that
+// ran dry stranded its unused quota (review bug 8). Shares are now
+// proportional to the problems actually found in each file.
+{
+  // Proportional split: 90/10 of a 20-pack is ~18/2, not 10/10.
+  assert.deepStrictEqual(c.allocateProportional([90, 10], 20), [18, 2]);
+
+  // A pack far smaller than the others contributes nothing rather than
+  // inflating its weight: pickProblems weights by the true per-file problem
+  // counts (reservoir totals), so 536 vs 10 for a 20-pack gives [20, 0].
+  assert.deepStrictEqual(c.allocateProportional([536, 10], 20), [20, 0]);
+
+  // Equal sizes split evenly, with the remainder going by tie-break order.
+  assert.deepStrictEqual(c.allocateProportional([10, 10], 3), [2, 1]);
+
+  // Largest remainder, capped: 1 vs 100 for a 10-pack gives the big pack
+  // everything it is owed (0 + 10) — the small pack's share is 0, and no
+  // quota is stranded the old way.
+  assert.deepStrictEqual(c.allocateProportional([1, 100], 10), [0, 10]);
+
+  // The edge case from the review: 1 vs 10 asked for 4 must yield 4 images,
+  // not 3 — the small pack's unfillable share goes to the big pack.
+  assert.deepStrictEqual(c.allocateProportional([1, 10], 4), [0, 4]);
+
+  // Pools holding fewer problems than requested: everyone contributes all
+  // of it and the shortfall is left to fitPool (never padded).
+  assert.deepStrictEqual(c.allocateProportional([1, 2], 10), [1, 2]);
+  assert.deepStrictEqual(c.allocateProportional([0, 5], 4), [0, 4]);
+  assert.deepStrictEqual(c.allocateProportional([], 5), []);
+  assert.deepStrictEqual(c.allocateProportional([0, 0], 5), [0, 0]);
+
+  // Property: for random size vectors the quotas never exceed a file's size,
+  // and the total is exactly min(count, sum of sizes).
+  for (let trial = 0; trial < 500; trial++) {
+    const k = 1 + ((Math.random() * 5) | 0);
+    const sizes = [];
+    for (let i = 0; i < k; i++) sizes.push((Math.random() * 600) | 0);
+    const count = 1 + ((Math.random() * 100) | 0);
+    const q = c.allocateProportional(sizes, count);
+    assert.strictEqual(q.length, k);
+    let sum = 0;
+    for (let i = 0; i < k; i++) {
+      assert.ok(q[i] >= 0 && q[i] <= sizes[i], 'quota within [0, size]: ' + JSON.stringify({ sizes, count, q }));
+      sum += q[i];
+    }
+    const total = sizes.reduce((a, b) => a + b, 0);
+    assert.strictEqual(sum, Math.min(count, total), 'quotas sum to min(count, total): ' + JSON.stringify({ sizes, count, q }));
+  }
 }
 
 runExecutorTests()

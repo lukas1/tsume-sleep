@@ -94,7 +94,11 @@ The plugin ships with 2500 deterministic samples of each mate length in
 `data/` (from the tsume-generator project, seed 20261126), enough for a pack
 of 100. It also supports **custom tsume shogi packs**: any additional
 `.solutions` file in `data/` becomes its own checkbox, so your own
-collections can be added and mixed in freely. Add them from the plugin page:
+collections can be added and mixed in freely. When several files are
+ticked, each file's share of the pack is proportional to how many problems
+it holds, so small packs never crowd out big ones — and a very small pack
+ticked alongside much larger ones may contribute few or no problems;
+its share is proportional to its size. Add them from the plugin page:
 
 - **Import data** (URL): paste an http/https URL and the device downloads
   the file into `data/` with `fetchToSd` — no computer needed, and it works
