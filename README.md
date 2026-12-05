@@ -22,6 +22,9 @@ turn the device over to read it.
   [`DETAILS.md`](tsume-sleep.crosspoint-plugin/DETAILS.md) (how it works,
   simulator testing).
 - Tests: `node test/test.js`; visual preview: `test/preview.html`.
+- Shell tooling lint: `shellcheck test/sim-test.sh` (install:
+  `brew install shellcheck` / `apt install shellcheck`; CI enforces this on
+  every push).
 - Contract validation: `node tools/validate_plugin.mjs --zip` (also runs in
   GitHub Actions on every push, PR and release).
 - Local simulator setup: copy [`env.local.sh.example`](env.local.sh.example)

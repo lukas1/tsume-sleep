@@ -107,7 +107,7 @@ nohup python3 "$SIMULATOR/tools/run_plugin.py" "$PLUGIN" --headless --sd "$SD" -
   --script "0:WAIT:Entering activity: Home;400:DOWN;700:DOWN;1000:DOWN;1300:$CONFIRM;400:WAIT:Entering activity: NetworkModeSelection;400:DOWN;700:DOWN;1000:$CONFIRM;400:WAIT:Access Point started!" \
   > "$WORK/sim-$ENV.log" 2>&1 &
 SIMPID=$!
-for i in $(seq 1 90); do
+for _ in $(seq 1 90); do
   grep -q "Access Point started" "$WORK/sim-$ENV.log" 2>/dev/null && break
   sleep 1
 done
@@ -130,7 +130,7 @@ echo "=== generating pack via browser ==="
 node "$ROOT/test/cdp-plugin.mjs" "http://127.0.0.1:$PORT" tsume-sleep "$WORK/tsume-$ENV" 2>&1 | grep -E "^status:|^click:"
 
 echo "=== verifying files ==="
-N=$(ls "$SD/.sleep/tsume-sleep-"*.bmp 2>/dev/null | wc -l | tr -d ' ')
+N=$(find "$SD/.sleep" -maxdepth 1 -name 'tsume-sleep-*.bmp' 2>/dev/null | wc -l | tr -d ' ')
 if [ "$N" -eq 0 ]; then
   echo "no pack files found in $SD/.sleep/ — generation failed"
   exit 1

@@ -30,6 +30,7 @@ tooling works with defaults (sibling layout, `pio` from PATH, Chrome from PATH).
 
 ```sh
 node --check tsume-sleep.crosspoint-plugin/plugin.js   # syntax
+shellcheck test/sim-test.sh                            # shell tooling lint
 node test/test.js                                      # unit tests
 node tools/validate_plugin.mjs --zip dist/tsume-sleep-verify.zip  # contract + ZIP audit
 ```

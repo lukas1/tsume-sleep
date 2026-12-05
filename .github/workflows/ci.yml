@@ -25,6 +25,13 @@ jobs:
         with:
           node-version: 22
 
+      - name: Syntax check
+        run: node --check tsume-sleep.crosspoint-plugin/plugin.js
+
+      - name: Shellcheck shell tooling
+        # shellcheck ships pre-installed on ubuntu-latest runners.
+        run: shellcheck test/sim-test.sh
+
       - name: Unit tests
         run: node test/test.js
 

@@ -13,20 +13,27 @@ Run from the repository root. All paths below are relative to it.
    node --check tsume-sleep.crosspoint-plugin/plugin.js
    ```
 
-2. Unit tests — must pass; do not work around a failure:
+2. Shell tooling lint — must be clean (CI enforces it; locally skip with a
+   note if shellcheck isn't installed, CI still checks):
+
+   ```sh
+   shellcheck test/sim-test.sh
+   ```
+
+3. Unit tests — must pass; do not work around a failure:
 
    ```sh
    node test/test.js
    ```
 
-3. Contract validation — builds a verification ZIP of exactly the manifest
+4. Contract validation — builds a verification ZIP of exactly the manifest
    `files` allowlist and byte-verifies every member. This is what CI runs:
 
    ```sh
    node tools/validate_plugin.mjs --zip dist/tsume-sleep-verify.zip
    ```
 
-4. ZIP audit (before a release) — member set must equal
+5. ZIP audit (before a release) — member set must equal
    `<name>.crosspoint-plugin/` + the manifest files exactly:
 
    ```sh
@@ -34,7 +41,7 @@ Run from the repository root. All paths below are relative to it.
    unzip -l dist/tsume-sleep-verify.zip
    ```
 
-5. Release-day check — the tag being released must match the manifest version
+6. Release-day check — the tag being released must match the manifest version
    (CI also runs this on tag pushes):
 
    ```sh
