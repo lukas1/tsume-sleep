@@ -169,7 +169,7 @@ async function main() {
         const ps = [...c.querySelectorAll('p')];
         const p = ps[ps.length - 1];
         const t = (p && p.textContent.trim()) || '';
-        return /Wrote \\d+ images|Generate failed|Could not list|No data files/i.test(t) ? t : null;
+        return /Wrote \\d+ images?|Generate failed|Could not list|No data files/i.test(t) ? t : null;
       })()`, 180000, 'generation to finish');
     } catch (e) {
       status = 'TIMED OUT waiting for generation';

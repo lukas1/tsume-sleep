@@ -55,10 +55,13 @@ Available envs: `simulator` (X4, 480x800), `simulator_x3` (X3, 528x792),
 ## What "verified" means
 
 - `/api/status` reports the expected device name (no DEVICE MISMATCH),
-- the CDP run prints `status:` with the pack generated,
-- `.sleep/tsume-sleep-*.bmp` files all exist at the expected `w,h` (1-bit BMPs).
+- the CDP driver exits 0 and reports `status: Wrote N image(s)` —
+  `Generate failed`, a timeout or a missing status line fail the run,
+- `.sleep/tsume-sleep-*.bmp` files number exactly N and all exist at the
+  expected `w,h` (1-bit BMPs).
 
-A missing pack or a size mismatch is not verified — do not claim the plugin works.
+A failed generation status, a missing pack, a count mismatch or a size
+mismatch is not verified — do not claim the plugin works.
 
 ## Cleanup
 

@@ -125,14 +125,34 @@ grep -q "Access Point started" "$WORK/sim-$ENV.log" || { tail -20 "$WORK/sim-$EN
 python3 "$CHECKS" device "$PORT" "$DEV" || exit 1
 
 echo "=== generating pack via browser ==="
-node "$ROOT/test/cdp-plugin.mjs" "http://127.0.0.1:$PORT" tsume-sleep "$WORK/tsume-$ENV" 2>&1 | grep -E "^status:|^click:"
+# Capture the driver's output and check its real exit code. Piping node
+# straight into grep let the driver fail with exit 0 (the pipeline's status
+# was grep's), and grep happily matched "status: Generate failed".
+if ! node "$ROOT/test/cdp-plugin.mjs" "http://127.0.0.1:$PORT" tsume-sleep "$WORK/tsume-$ENV" > "$WORK/cdp-$ENV.log" 2>&1; then
+  grep -E "^status:|^click:|^FAILED:" "$WORK/cdp-$ENV.log" || true
+  tail -20 "$WORK/cdp-$ENV.log"
+  echo "browser driver failed (exit non-zero)" >&2
+  exit 1
+fi
+grep -E "^status:|^click:" "$WORK/cdp-$ENV.log" || true
+# A successful generation reports "status: Wrote N image(s) ...". Anything
+# else — "Generate failed", a timeout, a missing status line — must fail
+# the run even if stray BMPs are already on the card.
+WROTE=$(sed -n 's/^status: Wrote \([0-9][0-9]*\) image.*/\1/p' "$WORK/cdp-$ENV.log" | head -1)
+if [ -z "$WROTE" ]; then
+  echo "no successful generation status ('status: Wrote N image(s)') in browser output" >&2
+  exit 1
+fi
 
 echo "=== verifying files ==="
 N=$(find "$SD/.sleep" -maxdepth 1 -name 'tsume-sleep-*.bmp' 2>/dev/null | wc -l | tr -d ' ')
-if [ "$N" -eq 0 ]; then
-  echo "no pack files found in $SD/.sleep/ — generation failed"
+# The plugin reported WROTE images; the card must hold exactly that many.
+# A pre-seeded or partial pack must not pass just because it is non-empty.
+if [ "$N" -ne "$WROTE" ]; then
+  echo "pack count mismatch: plugin reported $WROTE image(s), $SD/.sleep has $N file(s)" >&2
   exit 1
 fi
+echo "pack files on card: $N (as reported by the plugin)"
 # Real exit codes: sim-checks.py exits non-zero on a size mismatch, a
 # missing file or an empty glob — printing "SIZE MISMATCH" from a heredoc
 # would let a wrong-screen run pass (set -e does not catch a string).
