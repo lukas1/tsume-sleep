@@ -1,6 +1,6 @@
 ---
 name: tsume-sleep-verify
-description: "Run the tsume-sleep verification battery — syntax check, unit tests, Plugin Hub contract validator, verification ZIP audit. Use before every commit and release, and whenever plugin code, data or the manifest change."
+description: "Run the tsume-sleep verification battery — syntax check, shell-tooling lint, unit tests, Plugin Hub contract validator, verification ZIP audit. Use before every commit and release, and whenever plugin code, data or the manifest change."
 ---
 
 # tsume-sleep verification battery

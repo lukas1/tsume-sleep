@@ -1,7 +1,8 @@
 # Plugin Hub publication checks.
 #
 # Runs the author-side contract validator (PLUGIN_HUB_CONTRACT.md) plus the
-# unit tests, builds a verification ZIP of the declared install set and
+# unit tests, a syntax check of plugin.js and a shellcheck lint of the shell
+# tooling, builds a verification ZIP of the declared install set and
 # inspects its members. When a release tag is pushed/published, the tag is
 # checked against the manifest version so immutable releases stay consistent.
 name: Publish checks
