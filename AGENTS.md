@@ -58,6 +58,10 @@ and never ship. Do not put skills, docs or tooling inside the payload.
   publishing notes).
 - Commits: one logical change per commit, why-first message with test evidence
   (see `tsume-sleep-commit`). Push only when explicitly asked.
+- Review loop: after making any tracked-file change (code, CI, docs, skills,
+  data), run the `tsume-sleep-review-loop` skill before committing or handing
+  off — including when the change was tiny. The user should never have to ask
+  for it.
 
 ## Safety rules
 
@@ -71,6 +75,7 @@ and never ship. Do not put skills, docs or tooling inside the payload.
 Repo-local skills live in `.agents/skills/` (loaded at session start):
 
 - `tsume-sleep-verify` — pre-commit/pre-release verification battery
+- `tsume-sleep-review-loop` — parent-orchestrated review loop after changes
 - `tsume-sleep-simulator-test` — simulator build/run/verify (sources env.local.sh)
 - `tsume-sleep-release` — version bump, tag, GitHub release
 - `tsume-sleep-commit` — structured commits
