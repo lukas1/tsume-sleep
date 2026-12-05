@@ -323,6 +323,13 @@
       if (onProgress) onProgress({ received: received, totalBytes: totalBytes, problems: res.total, skipped: skipped });
     }
     feed(dec.decode());
+    // A final line without a trailing newline never reaches the loop in
+    // feed(); parse it too, counting an unparseable non-blank tail as skipped.
+    if (buf.trim()) {
+      const problem = parseLine(buf);
+      if (problem) res.add(problem);
+      else skipped++;
+    }
     if (res.items.length === 0) throw new Error('no valid problems found in data file');
     return { items: res.items, skipped: skipped };
   }

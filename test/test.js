@@ -933,27 +933,51 @@ async function runExecutorTests() {
 // check that non-blank unparseable lines are counted while blanks are not.
 async function runSampleProblemsTests() {
   const goodLine = '"lns+R4l/1p1p5/p1pkppB1p/6p2/1R7/6P1P/P1PPnPS2/2+b1G1g2/L3K1sNL b 2GS3Pnp 51";"xxxx";"S*5b K-5d G*5e"';
-  const body = [goodLine, '', '   ', 'not a problem', 'also;;bad', goodLine, ''].join('\n') + '\n';
   const origFetch = global.fetch;
-  global.fetch = async () => ({
-    ok: true,
-    headers: { get: () => null },
-    body: {
-      getReader: () => {
-        const bytes = new TextEncoder().encode(body);
-        let done = false;
-        return { read: async () => done ? { done: true, value: undefined } : (done = true, { done: false, value: bytes }) };
-      }
-    }
-  });
-  try {
+  // Stub fetch with a single-chunk reader over body; returns {r, progress}.
+  const sampleWithBody = async (body) => {
     const progress = [];
-    const r = await c.sampleProblems('http://fake/mate3.solutions', 10, (p) => progress.push(p));
+    global.fetch = async () => ({
+      ok: true,
+      headers: { get: () => null },
+      body: {
+        getReader: () => {
+          const bytes = new TextEncoder().encode(body);
+          let done = false;
+          return { read: async () => done ? { done: true, value: undefined } : (done = true, { done: false, value: bytes }) };
+        }
+      }
+    });
+    try {
+      const r = await c.sampleProblems('http://fake/mate3.solutions', 10, (p) => progress.push(p));
+      return { r, progress };
+    } finally {
+      global.fetch = origFetch;
+    }
+  };
+  {
+    const body = [goodLine, '', '   ', 'not a problem', 'also;;bad', goodLine, ''].join('\n') + '\n';
+    const { r, progress } = await sampleWithBody(body);
     assert.strictEqual(r.items.length, 2, 'both valid lines must be sampled');
     assert.strictEqual(r.skipped, 2, 'only the two non-blank unparseable lines count');
-    assert.ok(progress.length >= 1 && progress[0].skipped !== undefined, 'onProgress payload carries skipped');
-  } finally {
-    global.fetch = origFetch;
+    // The stub delivers the whole body in one chunk, so the single progress
+    // callback fires after every line has been parsed: skipped is already 2.
+    assert.strictEqual(progress[0].skipped, 2, 'single-chunk progress payload carries the final skipped count');
+  }
+  {
+    // A tail without a trailing newline: parseLine must still run on it, so an
+    // unparseable final line counts as skipped.
+    const body = [goodLine, 'not a problem'].join('\n');
+    const { r } = await sampleWithBody(body);
+    assert.strictEqual(r.items.length, 1, 'the valid line is sampled');
+    assert.strictEqual(r.skipped, 1, 'the unparseable final line without a newline counts as skipped');
+  }
+  {
+    // A valid final line without a trailing newline must be sampled too.
+    const body = [goodLine, goodLine].join('\n');
+    const { r } = await sampleWithBody(body);
+    assert.strictEqual(r.items.length, 2, 'a valid final line without a newline is sampled');
+    assert.strictEqual(r.skipped, 0, 'nothing is skipped');
   }
 }
 
