@@ -41,7 +41,9 @@ Without it, Chrome is resolved from `CHROME_BIN`, then PATH (`google-chrome`,
 
 3. Inspect with PIL crops — the full image is too small to read; crop a single
    cell (e.g. the 480x800 page, or the flipped-page cell) and resize before
-   judging anything:
+   judging anything. Always crop both hand lines and check thin-stroke kanji
+   survive the 1-bit threshold: 香 must keep the middle hairline of its 日
+   (香, not 杏) at every size the preview renders.
 
    ```sh
    python3 - <<'EOF'

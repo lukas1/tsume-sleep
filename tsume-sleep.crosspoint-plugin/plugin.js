@@ -352,6 +352,10 @@
   // CJK must come from a font with shogi kanji; every major desktop OS ships one.
   const CJK = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Source Han Serif JP", "MS Mincho", serif';
   const MARGIN = 20;
+  // Hand lines are re-thresholded at this higher white cutoff within their
+  // own box: at hand size the page-wide cutoff (150) erases the Mincho
+  // hairline inside 日 and a 香 would rasterise as 杏 on the e-ink panel.
+  const HAND_LINE_THRESHOLD = 190;
 
   function rule(ctx, x0, x1, y, w) {
     ctx.fillRect(x0, y, x1 - x0, w);
@@ -410,6 +414,37 @@
     } else {
       ctx.fillText(label, x1 - iconW - gap - w, baseline);
     }
+    // The page-wide 1-bit threshold (150) drops the Mincho hairline inside
+    // 日 at this size, so a hand 香 rasterises as 杏. Re-threshold just this
+    // line's box at HAND_LINE_THRESHOLD (a pixel counts as ink once it is
+    // darker than the cutoff, so 190 keeps more ink than 150) so thin
+    // strokes survive; the box may graze an adjacent pure-black rule or
+    // grid line, which stays black under the monotone cutoff. The pixels
+    // are binary afterwards, so the page-wide pass leaves them untouched.
+    // Canvas stubs (node tests) have no getImageData and skip this.
+    if (typeof ctx.getImageData === 'function' && typeof ctx.putImageData === 'function' &&
+        ctx.canvas && typeof ctx.canvas.width === 'number') {
+      const bw = Math.ceil(iconW + gap + w) + 2;
+      const bx = Math.max(0, Math.min(ctx.canvas.width - bw,
+        side === 'gote' ? x0 : x1 - bw));
+      const bh = Math.ceil(iconSize * 1.2 + size * 0.5);
+      const by = Math.max(0, Math.min(ctx.canvas.height - bh,
+        Math.floor(baseline - iconSize * 1.2)));
+      const img = ctx.getImageData(bx, by, bw, bh);
+      const d = img.data;
+      for (let o = 0; o < d.length; o += 4) {
+        const v = lumaIsWhite(d[o], d[o + 1], d[o + 2], HAND_LINE_THRESHOLD) ? 255 : 0;
+        d[o] = d[o + 1] = d[o + 2] = v;
+      }
+      ctx.putImageData(img, bx, by);
+    }
+  }
+
+  // Shared 1-bit ink decision for the sleep image: luma >= threshold is
+  // white, below it is black. Used by the page-wide threshold, the hand-line
+  // re-threshold and the BMP encoder so the three can never drift apart.
+  function lumaIsWhite(r, g, b, threshold) {
+    return ((77 * r + 150 * g + 29 * b) >> 8) >= threshold;
   }
 
   function fitFont(ctx, text, font, maxSize, minSize, maxWidth) {
@@ -581,7 +616,7 @@
     const img = ctx.getImageData(0, 0, W, H);
     const d = img.data;
     for (let o = 0; o < d.length; o += 4) {
-      const v = ((77 * d[o] + 150 * d[o + 1] + 29 * d[o + 2]) >> 8) >= threshold ? 255 : 0;
+      const v = lumaIsWhite(d[o], d[o + 1], d[o + 2], threshold) ? 255 : 0;
       d[o] = d[o + 1] = d[o + 2] = v;
       d[o + 3] = 255;
     }
@@ -618,8 +653,9 @@
       const row = dataOffset + (height - 1 - y) * rowBytes;
       for (let x = 0; x < width; x++) {
         const o = (y * width + x) * 4;
-        const lum = (77 * rgba[o] + 150 * rgba[o + 1] + 29 * rgba[o + 2]) >> 8;
-        if (lum >= threshold) buf[row + (x >> 3)] |= 0x80 >> (x & 7);
+        if (lumaIsWhite(rgba[o], rgba[o + 1], rgba[o + 2], threshold)) {
+          buf[row + (x >> 3)] |= 0x80 >> (x & 7);
+        }
       }
     }
     return buf;

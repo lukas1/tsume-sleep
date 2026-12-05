@@ -184,7 +184,10 @@ O(n) memory.
 Hand-encoded (no library): 14-byte file header + 40-byte BITMAPINFOHEADER +
 8-byte palette (index 0 black, index 1 white), rows bottom-up, each row padded
 to 4 bytes. This is exactly what the firmware's sleep-screen decoder expects
-for the fast path.
+for the fast path. Hand lines are re-thresholded in their own bounding box at
+a higher cutoff (190) before encoding, so the Mincho hairline inside 日
+survives 1-bit conversion — at the page-wide cutoff a hand 香 would rasterise
+as 杏; the page-wide threshold stays 150.
 
 ## Endpoints used
 

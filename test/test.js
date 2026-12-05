@@ -654,6 +654,62 @@ assert.strictEqual(c.uniqueBackupName({}, '/x', 'a.bmp.bak'), 'a.bmp (1).bak');
   console.log('render smoke test ok');
 }
 
+// --- hand-line re-threshold: branch runs, cutoff is HAND_LINE_THRESHOLD ----------
+
+{
+  // Stub that satisfies the drawHandLine guard (numeric canvas size plus
+  // getImageData/putImageData) so the real branch executes in node. Pixels
+  // are neutral gray, so luma == the channel value; 170 sits between the
+  // page-wide cutoff (150) and the hand-line cutoff (190) and must come back
+  // black, 200 must come back white.
+  const gets = [];
+  const puts = [];
+  const ctx = {
+    canvas: { width: 480, height: 800 },
+    fillStyle: '', strokeStyle: '', font: '', textAlign: '', textBaseline: '',
+    lineWidth: 0, lineJoin: '', letterSpacing: '',
+    fillRect() { },
+    beginPath() { }, moveTo() { }, lineTo() { }, closePath() { }, fill() { }, stroke() { },
+    save() { }, restore() { }, translate() { }, rotate() { }, scale() { },
+    fillText() { },
+    measureText(t) { const m = /(\d+)\s*px/.exec(this.font); return { width: t.length * (m ? Number(m[1]) : 12) * 0.5 }; },
+    drawImage() { }, clearRect() { },
+    getImageData(x, y, w, h) {
+      gets.push([x, y, w, h]);
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (let o = 0; o < data.length; o += 4) {
+        const v = (o / 4) % 2 === 0 ? 170 : 200;
+        data[o] = data[o + 1] = data[o + 2] = v;
+        data[o + 3] = 255;
+      }
+      return { data, width: w, height: h };
+    },
+    putImageData(img, x, y) { puts.push({ x, y, data: img.data }); }
+  };
+  const line = fs.readFileSync(path.join(__dirname, '..', 'tsume-sleep.crosspoint-plugin', 'data', 'mate3.solutions'), 'utf8')
+    .split('\n').find((l) => l.trim());
+  c.renderPuzzle(ctx, 480, 800, c.parseLine(line), {});
+  // one re-threshold per hand line (gote above the board, sente below)
+  assert.strictEqual(gets.length, 2, 'hand-line re-threshold ran ' + gets.length + ' times, expected 2');
+  assert.strictEqual(puts.length, 2, 'hand-line putImageData ran ' + puts.length + ' times, expected 2');
+  for (let i = 0; i < 2; i++) {
+    const [x, y, w, h] = gets[i];
+    assert.ok(x >= 0 && y >= 0 && x + w <= 480 && y + h <= 800,
+      'hand-line box out of bounds: ' + JSON.stringify(gets[i]));
+    assert.strictEqual(puts[i].x, x, 'putImageData x disagrees with getImageData');
+    assert.strictEqual(puts[i].y, y, 'putImageData y disagrees with getImageData');
+    const d = puts[i].data;
+    for (let o = 0; o < d.length; o += 4) {
+      const v = (o / 4) % 2 === 0 ? 170 : 200;
+      const expect = v >= 190 ? 255 : 0; // HAND_LINE_THRESHOLD, not 150
+      assert.strictEqual(d[o], expect, 'luma ' + v + ' must map to ' + expect);
+      assert.strictEqual(d[o + 1], expect);
+      assert.strictEqual(d[o + 2], expect);
+    }
+  }
+  console.log('hand-line re-threshold test ok');
+}
+
 // --- solution layout: one source of truth for rules + text ------------------------
 
 {
