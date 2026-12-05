@@ -61,8 +61,14 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/tsume-sleep-$ENV.XXXXXX")"
 SD="$WORK/sim-sd"
 SIMPID=""
 cleanup() {
-  if [ -n "$SIMPID" ]; then kill "$SIMPID" 2>/dev/null; fi
-  if command -v pkill >/dev/null 2>&1; then pkill -f "$PROGRAM" 2>/dev/null; fi
+  if [ -n "$SIMPID" ]; then
+    # Kill only the process tree we started. A path-based `pkill -f
+    # "$PROGRAM"` matched any process whose command line contains the
+    # binary path and could take down an unrelated simulator built from
+    # the same checkout.
+    pkill -P "$SIMPID" 2>/dev/null || true
+    kill "$SIMPID" 2>/dev/null || true
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -82,19 +88,22 @@ if [ ! -f "$SIMULATOR/tools/run_plugin.py" ]; then
   exit 1
 fi
 
-if python3 - "$PORT" <<'PY'; then
-import socket, sys
-s = socket.socket()
-s.settimeout(1)
-try:
-    s.connect(('127.0.0.1', int(sys.argv[1])))
-    sys.exit(0)
-except OSError:
-    sys.exit(1)
-finally:
-    s.close()
-PY
-  echo "port $PORT is already in use — kill the other simulator or pass another port"
+CHECKS="$ROOT/test/sim-checks.py"
+RC=0
+python3 "$CHECKS" port-free "$PORT" || RC=$?
+if [ "$RC" -ne 0 ]; then
+  # Exit 1 = port in use; other non-zero (e.g. 2 = bad argument) already
+  # reported its own error by sim-checks.py.
+  if [ "$RC" -eq 1 ]; then
+    echo "port $PORT is already in use — kill the other simulator or pass another port"
+  fi
+  exit 1
+fi
+
+# Fail before the long build/run if the dimension check's dependency is
+# missing — an opaque ImportError halfway through wastes the whole run.
+if ! python3 -c 'import PIL' >/dev/null 2>&1; then
+  echo "error: Pillow is required for the dimension check (pip install pillow)" >&2
   exit 1
 fi
 
@@ -113,18 +122,7 @@ for _ in $(seq 1 90); do
 done
 grep -q "Access Point started" "$WORK/sim-$ENV.log" || { tail -20 "$WORK/sim-$ENV.log"; exit 1; }
 
-DEVICE=$(curl -s "http://127.0.0.1:$PORT/api/status" | python3 -c "
-import json, sys
-try:
-    print(json.load(sys.stdin).get('device'))
-except Exception:
-    print('(unreachable)')
-")
-echo "device reported: $DEVICE (expected: $DEV)"
-if [ "$DEVICE" != "$DEV" ]; then
-  echo "DEVICE MISMATCH" >&2
-  exit 1
-fi
+python3 "$CHECKS" device "$PORT" "$DEV" || exit 1
 
 echo "=== generating pack via browser ==="
 node "$ROOT/test/cdp-plugin.mjs" "http://127.0.0.1:$PORT" tsume-sleep "$WORK/tsume-$ENV" 2>&1 | grep -E "^status:|^click:"
@@ -135,33 +133,10 @@ if [ "$N" -eq 0 ]; then
   echo "no pack files found in $SD/.sleep/ — generation failed"
   exit 1
 fi
-DIM=$(python3 -c "
-from PIL import Image
-import glob
-fs = sorted(glob.glob('$SD/.sleep/tsume-sleep-*.bmp'))
-print(len(fs), Image.open(fs[0]).size[0], 'x', Image.open(fs[0]).size[1], Image.open(fs[0]).mode)
-")
-echo "pack files: $N; first file: $DIM"
-echo "expected size: $SIZE"
-# Exit non-zero on a size mismatch — printing "SIZE MISMATCH" alone would
-# let a wrong-screen run pass (set -e does not catch a printed string).
-# An empty glob must also fail: all() over an empty list is True, so a run
-# that produced no images at all would otherwise "pass" this check.
-python3 -c "
-from PIL import Image
-import glob, sys
-fs = sorted(glob.glob('$SD/.sleep/tsume-sleep-*.bmp'))
-if not fs:
-    print('NO PACK FILES — generation produced nothing')
-    sys.exit(1)
-ok = all(Image.open(f).size == ($SIZE,) for f in fs)
-print('ALL', len(fs), 'FILES CORRECT SIZE' if ok else 'SIZE MISMATCH')
-sys.exit(0 if ok else 1)
-" || { echo "dimension check failed" >&2; exit 1; }
-python3 -c "
-import os
-left = [d for d in ['sleep', '.sleep', '.sleep-overlay', 'sleep-overlay'] if os.path.isdir(os.path.join('$SD', d))]
-print('sleep folders still on card:', left if left else '(none except .sleep with the pack)')
-"
+# Real exit codes: sim-checks.py exits non-zero on a size mismatch, a
+# missing file or an empty glob — printing "SIZE MISMATCH" from a heredoc
+# would let a wrong-screen run pass (set -e does not catch a string).
+python3 "$CHECKS" packs "$SD/.sleep" "$SIZE" || { echo "dimension check failed" >&2; exit 1; }
+python3 "$CHECKS" leftovers "$SD"
 
 echo "=== $ENV done ==="
