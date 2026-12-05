@@ -16,13 +16,14 @@ same code runs in the browser and under Node for tests
 
 Generation flow:
 
-1. `prepareSleepFolders()` — snapshot the SD card's sleep folders, plan the
-   cleanup/backup ops and execute them (see *Sleep folder management* below).
-2. `pickProblems(files, count)` — for each selected data file, stream
+1. `pickProblems(files, count)` — for each selected data file, stream
    `data/<file>` through the device's `/download?path=…` endpoint and
    reservoir-sample exactly `ceil(count / files)` problems per file. Lines
    are split on `\n`, parsed, and non-blank unparseable lines are skipped and
    counted — the per-file counts are reported in the generation status message.
+   Sampling happens first so a failing pack never touches the folders below.
+2. `prepareSleepFolders()` — snapshot the SD card's sleep folders, plan the
+   cleanup/backup ops and execute them (see *Sleep folder management* below).
 3. `renderToCanvas(canvas, W, H, problem, opts)` — draws one page.
 4. `encodeMonoBmp(rgba, W, H)` — 1-bit BMP, bottom-up, palette 0 = black /
    1 = white, luminance threshold 150.

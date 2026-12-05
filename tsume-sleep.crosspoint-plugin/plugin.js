@@ -1244,11 +1244,16 @@
       count = clampPackSize(count);
       state.busy = true;
       try {
-        // Moves the user's sleep folders out of the way first, so the first
-        // image write creates a fresh /.sleep/ holding nothing but the pack.
-        const prep = await prepareSleepFolders(onProgress);
+        // Sample the problems BEFORE touching any folders: if a pack fails
+        // to read (HTTP error, bad custom pack), the user's sleep folders
+        // are still exactly where they were. Moving folders to backups
+        // first and then failing would leave the screens apparently "gone"
+        // with nothing in the error message pointing at the backups.
         const picked = await pickProblems(files, count, onProgress);
         const problems = picked.problems;
+        // Now move the user's sleep folders out of the way, so the first
+        // image write creates a fresh /.sleep/ holding nothing but the pack.
+        const prep = await prepareSleepFolders(onProgress);
         const screen = chosenScreen();
         const canvas = document.createElement('canvas');
         for (let i = 0; i < problems.length; i++) {
