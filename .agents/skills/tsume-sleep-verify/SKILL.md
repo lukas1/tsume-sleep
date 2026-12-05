@@ -5,7 +5,10 @@ description: "Run the tsume-sleep verification battery — syntax check, shell-t
 
 # tsume-sleep verification battery
 
-Run from the repository root. All paths below are relative to it.
+Run from the repository root. All paths below are relative to it. This battery
+is step one of the `tsume-sleep-review-loop` (mandatory before every commit —
+see AGENTS.md Conventions); run the loop, not just the battery, when wrapping
+up a change.
 
 1. Syntax check:
 
