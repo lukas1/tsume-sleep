@@ -69,6 +69,11 @@ function send(ws, id, method, params) {
   });
 }
 
+// Evaluates `predicate` every 500 ms. The predicate signals "not ready yet"
+// by returning null (or undefined) — the explicit wait sentinel. Every other
+// value is a result and is returned as-is, including falsy ones (0, '',
+// false): treating those as "keep waiting" would be a trap for predicates
+// whose legitimate answer is a falsy value.
 async function waitFor(ws, predicate, timeoutMs, label) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -77,7 +82,7 @@ async function waitFor(ws, predicate, timeoutMs, label) {
       expression: predicate, returnByValue: true, awaitPromise: true
     });
     const v = r.result.value;
-    if (v !== undefined && v !== null && v !== false) return v;
+    if (v !== undefined && v !== null) return v;
     await sleep(500);
   }
 }
@@ -122,7 +127,11 @@ async function main() {
     await send(ws, ++seq, 'Page.navigate', { url: base + '/plugins' });
 
     await waitFor(ws,
-      `!!document.getElementById('plugin-${plugin}') || !!document.querySelector('#empty-state:not([hidden])')`,
+      `(() => {
+        if (document.getElementById('plugin-${plugin}')) return true;
+        const empty = document.querySelector('#empty-state:not([hidden])');
+        return empty ? (empty.textContent.trim() || 'empty-state') : null;
+      })()`,
       20000, 'plugin card');
 
     const shot = async (name) => {
