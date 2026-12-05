@@ -18,9 +18,13 @@ Generation flow:
 
 1. `pickProblems(files, count)` — for each selected data file, stream
    `data/<file>` through the device's `/download?path=…` endpoint and
-   reservoir-sample exactly `ceil(count / files)` problems per file. Lines
+   reservoir-sample up to `ceil(count / files)` problems per file. Lines
    are split on `\n`, parsed, and non-blank unparseable lines are skipped and
    counted — the per-file counts are reported in the generation status message.
+   The pooled sample is shuffled and trimmed to `count` (`fitPool`); when the
+   selected packs hold fewer parseable puzzles than `count` the pack is
+   generated with exactly the available puzzles — the pool is never padded,
+   and the status message reports the shortfall.
    Sampling happens first so a failing pack never touches the folders below.
 2. `prepareSleepFolders()` — snapshot the SD card's sleep folders, plan the
    cleanup/backup ops and execute them (see *Sleep folder management* below).

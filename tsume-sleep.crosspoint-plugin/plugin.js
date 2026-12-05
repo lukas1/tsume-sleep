@@ -344,6 +344,18 @@
     return arr;
   }
 
+  // Fit a sampled pool to the pack size: shuffle, and trim when the pool is
+  // oversized (per-file sampling rounds up). A shortfall is never padded:
+  // when the packs hold fewer parseable puzzles than requested (a one-puzzle
+  // file asked for size 3, custom lines rejected by the strict SFEN turn
+  // validation), the caller generates exactly the available puzzles. Padding
+  // the array to count would hand generate() empty slots and crash it
+  // mid-write — after the sleep folders were already moved to backups.
+  function fitPool(problems, count) {
+    shuffle(problems);
+    return problems.length > count ? problems.slice(0, count) : problems;
+  }
+
   // ---------------------------------------------------------------------------
   // Rendering: 1-bit newspaper-style puzzle page, portrait
   // ---------------------------------------------------------------------------
@@ -989,6 +1001,7 @@
     makeReservoir: makeReservoir,
     sampleProblems: sampleProblems,
     shuffle: shuffle,
+    fitPool: fitPool,
     SERIF: SERIF,
     CJK: CJK,
     renderPuzzle: renderPuzzle,
@@ -1262,9 +1275,10 @@
         problems.push.apply(problems, got.items);
         if (got.skipped > 0) skipped.push({ file: a.name, skipped: got.skipped });
       }
-      shuffle(problems);
-      problems.length = count;
-      return { problems: problems, skipped: skipped };
+      // Fit the pool to the pack size: shuffle and trim, never pad — a
+      // shortfall yields a smaller pack, generated safely before any sleep
+      // folder is touched (see fitPool).
+      return { problems: fitPool(problems, count), skipped: skipped };
     }
 
     // holdBusy: when true, generate() leaves state.busy set after it
@@ -1333,7 +1347,10 @@
         }, showPreview, /* holdBusy */ true);
         saveConfig();
         const problems = result.problems;
-        let msg = 'Wrote ' + problems.length + ' images to /.sleep/ (tsume-sleep-01.bmp … ' + packFileName(problems.length - 1) + ').';
+        let msg = 'Wrote ' + problems.length + ' image' + (problems.length === 1 ? '' : 's') + ' to /.sleep/ (tsume-sleep-01.bmp … ' + packFileName(problems.length - 1) + ').';
+        if (problems.length < count) {
+          msg += ' The selected pack(s) held fewer valid puzzles than the requested pack size of ' + count + '. ';
+        }
         if (result.prep.backedUp.length > 0) {
           msg += ' Your existing sleep folders were backed up: ' +
             result.prep.backedUp.map((p) => p.from + '/ → ' + p.to + '/').join(', ') + '.';

@@ -141,7 +141,7 @@ Format (one problem per line, `";"`-separated, quoted):
 | Option | Meaning |
 | --- | --- |
 | Problem packs | one checkbox per data file in `data/` (named after the file) — tick any combination (all checked by default) |
-| Pack size | 1–100 images per pack |
+| Pack size | 1–100 images per pack — when the selected packs hold fewer valid puzzles than this, a smaller pack is written and the status line says so |
 | Show solution | omit the upside-down solution line (puzzle-only screens) |
 | Screen | auto-detect, or force 480x800 / 528x792 / 552x768 / 684x1216 |
 | Import data | download a data file from a URL (any size), or upload a local `.solutions`/`.csv` file up to 256 KB |

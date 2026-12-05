@@ -1037,6 +1037,28 @@ async function runSampleProblemsTests() {
   }
 }
 
+// --- fitPool: shortfall is never padded with empty slots -----------------------
+
+// pickProblems fits the sampled pool to the pack size via fitPool. Sampling
+// can legitimately return fewer puzzles than requested (a one-puzzle pack
+// asked for size 3, or custom lines rejected by the strict SFEN b/w turn
+// validation); padding the array would crash generate() on empty slots after
+// the sleep folders were already moved. fitPool must trim, never pad.
+{
+  const short = [{ id: 1 }];
+  const fitted = c.fitPool(short, 3);
+  assert.strictEqual(fitted.length, 1, 'a shortfall yields exactly the available puzzles');
+  assert.strictEqual(Object.keys(fitted).length, fitted.length, 'no holes in the fitted pool');
+
+  const over = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }];
+  const trimmed = c.fitPool(over, 3);
+  assert.strictEqual(trimmed.length, 3, 'an over-sampled pool is trimmed to count');
+  assert.ok(trimmed.every((p) => over.indexOf(p) !== -1), 'trimming keeps only sampled puzzles');
+
+  const exact = c.fitPool([{ id: 1 }, { id: 2 }], 2);
+  assert.strictEqual(exact.length, 2, 'an exact pool passes through');
+}
+
 runExecutorTests()
   .then(runSampleProblemsTests)
   .then(() => console.log('ok'))
