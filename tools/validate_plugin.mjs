@@ -15,6 +15,11 @@
 //   - install set contains manifest.json + at least one of device/plugin.js
 //   - catalog metadata: title, description, author present and non-empty
 //   - text payload files are valid UTF-8
+//   - declared DETAILS.md: upstream size limits from the Plugin Hub catalog
+//     builder — <= 16,384 source bytes, <= 24,576 rendered HTML bytes (a port
+//     of the upstream renderer lives in tools/plugin_details.mjs); above the
+//     repo's 2,048-byte editorial target is a warning. DETAILS.md itself is
+//     optional for Hub compliance; this repo declares it on purpose.
 //   - compatibility block structure (if present)
 //   - undeclared payload files (warn: they would not be installed)
 //
@@ -34,6 +39,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  checkDetailsBuffer,
+  MAX_DETAILS_SOURCE_BYTES,
+  MAX_DETAILS_HTML_BYTES,
+  DETAILS_TARGET_BYTES
+} from './plugin_details.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SUFFIX = '.crosspoint-plugin';
@@ -365,6 +376,27 @@ if (payloadDirs.length !== 1) {
           if (utf8Text(path.join(payloadDir, f)) === null) fail('not valid UTF-8: ' + f);
         }
         ok('declared text files are valid UTF-8');
+      }
+
+      // -- DETAILS.md size limits (Plugin Hub catalog builder) --------------------
+      // The Hub fetches the declared DETAILS.md with a 16 KiB source cap and
+      // renders it to HTML with a 24 KiB cap; exceeding either drops the
+      // plugin from the catalog (an oversized source is silently skipped).
+      // DETAILS.md is optional in general, but this repo declares it.
+      if (installSet && installSet.includes('DETAILS.md')) {
+        const detailsPath = path.join(payloadDir, 'DETAILS.md');
+        const detailsBuf = fs.readFileSync(detailsPath);
+        const res = checkDetailsBuffer(detailsBuf);
+        for (const e of res.errors) fail('PLUGIN_HUB details: ' + e + ' (' + detailsPath + ')');
+        for (const w of res.warnings) warn('PLUGIN_HUB details: ' + w + ' (' + detailsPath + ')');
+        if (!res.errors.length) {
+          ok('DETAILS.md within Plugin Hub limits: ' + res.sourceBytes + ' source bytes '
+            + '(max ' + MAX_DETAILS_SOURCE_BYTES + '), '
+            + res.htmlBytes + ' rendered HTML bytes (max ' + MAX_DETAILS_HTML_BYTES + ')'
+            + (res.sourceBytes > DETAILS_TARGET_BYTES
+              ? ' — above the ' + DETAILS_TARGET_BYTES + '-byte editorial target'
+              : ''));
+        }
       }
 
       // -- compatibility block ---------------------------------------------------

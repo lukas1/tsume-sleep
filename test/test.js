@@ -1,6 +1,7 @@
 // node test/test.js — checks SFEN/PSN parsing, problem-pack selection, data-file
-// sampling, the BMP encoder, screen detection, sleep-folder planning and
-// validates every line of the bundled data.
+// sampling, the BMP encoder, screen detection, sleep-folder planning, the
+// publishing validator's Plugin Hub details-size checks, and validates every
+// line of the bundled data.
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
@@ -983,6 +984,177 @@ async function runExecutorTests() {
   }
 }
 
+// --- Plugin Hub details-size validation (tools/plugin_details.mjs + validator) ---------
+
+// The Plugin Hub catalog builder skips a plugin whose DETAILS.md exceeds the
+// source limit (this silently dropped tsume-sleep from the Community catalog
+// at v0.5.1) and rejects rendered details HTML over 24 KiB. These tests pin
+// the local port of the upstream renderer/limits and the validator's
+// end-to-end behaviour on fixture repos (kept outside the payload).
+async function runDetailsValidationTests() {
+  const tools = await import('../tools/plugin_details.mjs');
+  const { renderDetailsHtml, checkDetailsBuffer,
+    MAX_DETAILS_SOURCE_BYTES, MAX_DETAILS_HTML_BYTES, DETAILS_TARGET_BYTES } = tools;
+
+  // Renderer: paragraphs, H1–H3, "- " lists, bold/italic, stripped backticks,
+  // escaping of & < > only (html.escape(quote=False)), H4+ stays a paragraph.
+  const md = '# Title\n' +
+    '\nSome **bold** and *italic* and `code` with <angle> & "quotes".\n' +
+    'Continued on the next line.\n' +
+    '\n- first\n- second\n' +
+    '\n#### H4 is a paragraph\n';
+  const html = renderDetailsHtml(md);
+  assert.strictEqual(html,
+    '<h1>Title</h1>\n' +
+    '<p>Some <strong>bold</strong> and <em>italic</em> and code with &lt;angle&gt; '
+    + '&amp; "quotes". Continued on the next line.</p>\n' +
+    '<ul>\n<li>first</li>\n<li>second</li>\n</ul>\n' +
+    '<p>#### H4 is a paragraph</p>\n');
+
+  // Small valid file: no errors, no warnings, renders to HTML.
+  {
+    const res = checkDetailsBuffer(Buffer.from('# Hello\n\nA short pack.\n', 'utf8'));
+    assert.deepStrictEqual(res.errors, []);
+    assert.deepStrictEqual(res.warnings, []);
+    assert.ok(res.utf8Valid);
+    assert.ok(res.htmlBytes > 0);
+  }
+
+  // Source limit: exactly at the byte limit passes, one byte over fails.
+  {
+    const at = Buffer.alloc(MAX_DETAILS_SOURCE_BYTES, 0x78); // 'x' * limit
+    const res = checkDetailsBuffer(at);
+    assert.deepStrictEqual(res.errors, [], 'exact-limit source must pass');
+    const over = checkDetailsBuffer(Buffer.concat([at, Buffer.from('x')]));
+    assert.strictEqual(over.errors.length, 1);
+    assert.ok(/16385/.test(over.errors[0]) && /16384/.test(over.errors[0]),
+      'diagnostic must state actual size and max: ' + over.errors[0]);
+  }
+
+  // Byte counts, not character counts: 3-byte UTF-8 chars.
+  {
+    const chars = Math.floor(MAX_DETAILS_SOURCE_BYTES / 3); // 5461 chars = 16383 bytes
+    const fits = checkDetailsBuffer(Buffer.from('\u3042'.repeat(chars), 'utf8'));
+    assert.strictEqual(fits.sourceBytes, chars * 3);
+    assert.deepStrictEqual(fits.errors, [], 'multibyte source at the byte limit must pass');
+    const over = checkDetailsBuffer(Buffer.from('\u3042'.repeat(chars + 1), 'utf8'));
+    assert.strictEqual(over.sourceBytes, (chars + 1) * 3);
+    assert.strictEqual(over.errors.length, 1, 'one 3-byte char over the byte limit must fail');
+  }
+
+  // Invalid UTF-8 fails (the Hub decodes strictly).
+  {
+    const res = checkDetailsBuffer(Buffer.from([0x23, 0x20, 0xFF, 0xFE]));
+    assert.strictEqual(res.utf8Valid, false);
+    assert.strictEqual(res.htmlBytes, null);
+    assert.ok(res.errors.some((e) => /UTF-8/.test(e)), JSON.stringify(res.errors));
+  }
+
+  // HTML limit boundary: a source that fits must render to exactly the limit
+  // (passes) or one byte over (fails). One paragraph line of k '<' + m 'x'
+  // renders to 4k + m + 8 bytes ('<p>' + escaped + '</p>' + '\n').
+  {
+    const k = 4096, m = 8184; // 4*4096 + 8184 + 8 = 24576 exactly
+    const atLimit = Buffer.from('<'.repeat(k) + 'x'.repeat(m), 'utf8');
+    assert.ok(atLimit.length <= MAX_DETAILS_SOURCE_BYTES);
+    const resAt = checkDetailsBuffer(atLimit);
+    assert.strictEqual(resAt.htmlBytes, MAX_DETAILS_HTML_BYTES,
+      'fixture must render to exactly the HTML limit');
+    assert.deepStrictEqual(resAt.errors, [], 'HTML at the limit must pass');
+    const resOver = checkDetailsBuffer(Buffer.concat([atLimit, Buffer.from('x')]));
+    assert.strictEqual(resOver.htmlBytes, MAX_DETAILS_HTML_BYTES + 1);
+    assert.strictEqual(resOver.errors.length, 1, 'HTML one byte over must fail');
+  }
+
+  // HTML expansion: a source that fits must still fail when the rendered
+  // output exceeds the limit ('<' -> '&lt;' triples every such byte).
+  {
+    const source = Buffer.from('<'.repeat(MAX_DETAILS_SOURCE_BYTES - 1) + '\n', 'utf8');
+    assert.ok(source.length <= MAX_DETAILS_SOURCE_BYTES);
+    const res = checkDetailsBuffer(source);
+    assert.ok(res.sourceBytes <= MAX_DETAILS_SOURCE_BYTES);
+    assert.ok(res.htmlBytes > MAX_DETAILS_HTML_BYTES,
+      'html must exceed the limit for this fixture: ' + res.htmlBytes);
+    assert.strictEqual(res.errors.length, 1);
+    assert.ok(new RegExp(String(MAX_DETAILS_HTML_BYTES)).test(res.errors[0]),
+      'diagnostic must state the HTML limit: ' + res.errors[0]);
+  }
+
+  // Editorial budget: exactly at the target is clean, one byte above warns.
+  {
+    const exact = checkDetailsBuffer(Buffer.from('x'.repeat(DETAILS_TARGET_BYTES)));
+    assert.deepStrictEqual(exact.errors, []);
+    assert.deepStrictEqual(exact.warnings, [], 'exactly at the target must not warn');
+    const res = checkDetailsBuffer(Buffer.from('x'.repeat(DETAILS_TARGET_BYTES + 1)));
+    assert.deepStrictEqual(res.errors, []);
+    assert.strictEqual(res.warnings.length, 1);
+    assert.ok(new RegExp(String(DETAILS_TARGET_BYTES)).test(res.warnings[0]), res.warnings[0]);
+  }
+
+  // The project's real replacement DETAILS.md: valid, within every limit.
+  {
+    const buf = fs.readFileSync(path.join(__dirname, '..',
+      'tsume-sleep.crosspoint-plugin', 'DETAILS.md'));
+    const res = checkDetailsBuffer(buf);
+    assert.deepStrictEqual(res.errors, [], 'real DETAILS.md must validate: ' + res.errors.join('; '));
+    assert.deepStrictEqual(res.warnings, [], 'real DETAILS.md must meet the editorial target');
+    assert.ok(res.sourceBytes <= DETAILS_TARGET_BYTES);
+    assert.ok(res.htmlBytes <= MAX_DETAILS_HTML_BYTES);
+  }
+
+  // --- end-to-end: the validator on fixture repos (copied into a temp dir,
+  // since it resolves the repo root from its own location) ---
+  const os = require('os');
+  const { execFileSync } = require('child_process');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tsume-sleep-validate-'));
+  const fixtureRoot = path.join(tmpRoot, 'repo');
+  fs.mkdirSync(path.join(fixtureRoot, 'tools'), { recursive: true });
+  fs.mkdirSync(path.join(fixtureRoot, 'tsume-sleep.crosspoint-plugin'), { recursive: true });
+  for (const f of ['validate_plugin.mjs', 'plugin_details.mjs']) {
+    fs.copyFileSync(path.join(__dirname, '..', 'tools', f), path.join(fixtureRoot, 'tools', f));
+  }
+  const payloadDir = path.join(fixtureRoot, 'tsume-sleep.crosspoint-plugin');
+  const writeManifest = (files) => {
+    fs.writeFileSync(path.join(payloadDir, 'manifest.json'), JSON.stringify({
+      name: 'tsume-sleep', title: 't', description: 'd', author: 'a',
+      version: '1.0.0', files
+    }));
+  };
+  fs.writeFileSync(path.join(payloadDir, 'plugin.js'), '// stub\n');
+  const runValidator = () => {
+    try {
+      return { code: 0, out: execFileSync(process.execPath, ['tools/validate_plugin.mjs'],
+        { cwd: fixtureRoot, encoding: 'utf8' }) };
+    } catch (e) {
+      return { code: e.status == null ? -1 : e.status, out: (e.stdout || '') + (e.stderr || '') };
+    }
+  };
+  try {
+    // Oversized DETAILS.md: nonzero exit, actionable diagnostic.
+    writeManifest(['manifest.json', 'plugin.js', 'DETAILS.md']);
+    fs.writeFileSync(path.join(payloadDir, 'DETAILS.md'),
+      Buffer.alloc(MAX_DETAILS_SOURCE_BYTES + 1, 0x78));
+    const bad = runValidator();
+    assert.strictEqual(bad.code, 1, 'oversized DETAILS.md must fail validation');
+    assert.ok(/16385/.test(bad.out) && /16384/.test(bad.out),
+      'validator diagnostic must state actual size and max: ' + bad.out);
+
+    // Valid short DETAILS.md: passes.
+    fs.writeFileSync(path.join(payloadDir, 'DETAILS.md'), '# Hi\n\nShort.\n');
+    const good = runValidator();
+    assert.strictEqual(good.code, 0, 'valid details must pass: ' + good.out);
+
+    // DETAILS.md is optional: undeclared/absent must not fail.
+    fs.unlinkSync(path.join(payloadDir, 'DETAILS.md'));
+    writeManifest(['manifest.json', 'plugin.js']);
+    const optional = runValidator();
+    assert.strictEqual(optional.code, 0, 'absent DETAILS.md must pass: ' + optional.out);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+  console.log('details validation ok');
+}
+
 // --- sampleProblems: skipped-line counting ---------------------------------------
 
 // sampleProblems streams via fetch; stub global.fetch with a fake reader and
@@ -1125,5 +1297,6 @@ async function runSampleProblemsTests() {
 
 runExecutorTests()
   .then(runSampleProblemsTests)
+  .then(runDetailsValidationTests)
   .then(() => console.log('ok'))
   .catch((e) => { console.error(e && e.message ? e.message : e); process.exit(1); });
