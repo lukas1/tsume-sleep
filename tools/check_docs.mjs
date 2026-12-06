@@ -2,20 +2,21 @@
 // tools/check_docs.mjs — docs consistency checker.
 //
 // The docs follow a "one normative owner per fact" model (see the
-// tsume-sleep-docs-sync skill): the plugin README/DETAILS.md inside the
-// payload are canonical for user-facing and technical behavior, the root
-// README links to them instead of restating them, and skills carry
-// procedures, not specs. A few facts are still repeated on purpose; this
-// tool machine-checks those repetitions so drift fails CI instead of
-// rotting silently.
+// tsume-sleep-docs-sync skill): the payload README is canonical for
+// user-facing behaviour, docs/DEVELOPMENT.md (repo-only) is canonical for
+// technical detail, and the payload DETAILS.md is the short on-device
+// description for the Plugin Hub. The root README links to them instead of
+// restating them, and skills carry procedures, not specs. A few facts are
+// still repeated on purpose; this tool machine-checks those repetitions so
+// drift fails CI instead of rotting silently.
 //
 // Checks:
 //   - the root README's publishing note references the current release tag
 //     (v<manifest.version>)
 //   - every relative markdown link (including images) in the repo docs
 //     resolves to an existing file, and #anchor targets exist as headings
-//   - the DETAILS.md "Screen sizes" table matches the DEVICE_SCREEN/SCREENS
-//     tables in plugin.js (same devices, same sizes)
+//   - the docs/DEVELOPMENT.md "Screen sizes" table matches the
+//     DEVICE_SCREEN/SCREENS tables in plugin.js (same devices, same sizes)
 //   - the plugin README's "force WxH / ..." screen list matches the SCREENS
 //     keys in plugin.js
 //
@@ -100,6 +101,7 @@ const rootReadme = read('README.md');
 const docFiles = [
   'README.md',
   'AGENTS.md',
+  'docs/DEVELOPMENT.md',
   'tsume-sleep.crosspoint-plugin/README.md',
   'tsume-sleep.crosspoint-plugin/DETAILS.md',
   ...fs.readdirSync(path.join(ROOT, '.agents/skills'))
@@ -151,7 +153,7 @@ const docFiles = [
 }
 
 // ---------------------------------------------------------------------------
-// 3. DETAILS.md screen table vs plugin.js
+// 3. docs/DEVELOPMENT.md screen table vs plugin.js
 // ---------------------------------------------------------------------------
 
 const pluginJs = read('tsume-sleep.crosspoint-plugin/plugin.js');
@@ -170,12 +172,12 @@ if (screensBody && deviceBody) {
   const codeMap = new Map([...deviceBody.matchAll(/'([a-z0-9_]+)':\s*'(\d+x\d+)'/g)]
     .map((m) => [m[1], m[2]]));
 
-  // Parse the DETAILS.md "## Screen sizes" table: rows of
+  // Parse the docs/DEVELOPMENT.md "## Screen sizes" table: rows of
   // | `dev-a`, `dev-b` | 480×800 |
-  const details = read('tsume-sleep.crosspoint-plugin/DETAILS.md');
-  const section = details.match(/## Screen sizes\n([\s\S]*?)\n## /);
+  const devDoc = read('docs/DEVELOPMENT.md');
+  const section = devDoc.match(/## Screen sizes\n([\s\S]*?)\n## /);
   if (!section) {
-    fail('DETAILS.md has no "## Screen sizes" section');
+    fail('docs/DEVELOPMENT.md has no "## Screen sizes" section');
   } else {
     const docMap = new Map(); // device -> size key
     let rows = 0;
@@ -187,22 +189,22 @@ if (screensBody && deviceBody) {
       rows++;
       for (const dev of devCell.match(/`([^`]+)`/g) || []) {
         const name = dev.slice(1, -1).toLowerCase();
-        if (docMap.has(name)) fail('DETAILS.md screen table lists device "' + name + '" twice');
+        if (docMap.has(name)) fail('docs/DEVELOPMENT.md screen table lists device "' + name + '" twice');
         docMap.set(name, size);
       }
     }
     if (rows === 0) {
-      fail('DETAILS.md "Screen sizes" table has no device rows');
+      fail('docs/DEVELOPMENT.md "Screen sizes" table has no device rows');
     } else {
       let mismatch = 0;
       for (const [dev, size] of codeMap) {
-        if (!docMap.has(dev)) { fail('plugin.js maps device "' + dev + '" but the DETAILS.md screen table does not list it'); mismatch++; }
-        else if (docMap.get(dev) !== size) { fail('DETAILS.md screen table says ' + dev + ' = ' + docMap.get(dev) + ' but plugin.js says ' + size); mismatch++; }
+        if (!docMap.has(dev)) { fail('plugin.js maps device "' + dev + '" but the docs/DEVELOPMENT.md screen table does not list it'); mismatch++; }
+        else if (docMap.get(dev) !== size) { fail('docs/DEVELOPMENT.md screen table says ' + dev + ' = ' + docMap.get(dev) + ' but plugin.js says ' + size); mismatch++; }
       }
       for (const dev of docMap.keys()) {
-        if (!codeMap.has(dev)) { fail('DETAILS.md screen table lists device "' + dev + '" but plugin.js DEVICE_SCREEN does not'); mismatch++; }
+        if (!codeMap.has(dev)) { fail('docs/DEVELOPMENT.md screen table lists device "' + dev + '" but plugin.js DEVICE_SCREEN does not'); mismatch++; }
       }
-      if (!mismatch) ok('DETAILS.md screen table matches plugin.js (' +
+      if (!mismatch) ok('docs/DEVELOPMENT.md screen table matches plugin.js (' +
         codeMap.size + ' devices, ' + screenKeys.size + ' screen sizes)');
       for (const size of screenKeys) {
         if (![...codeMap.values()].includes(size)) {

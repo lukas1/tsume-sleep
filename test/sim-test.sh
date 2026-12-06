@@ -5,8 +5,9 @@
 #   <pio-env>      PlatformIO env to build, e.g. simulator, simulator_x3
 #   <expect-device> device name the simulator should report (from /api/status)
 #   <expect-size>  expected image size as "w,h", e.g. 480,800
-#   [confirm-key]  key to press when prompted (default ENTER; see DETAILS.md
-#                  for the EEGO A4, which has no confirm key)
+#   [confirm-key]  key to press when prompted (default ENTER; see
+#                  docs/DEVELOPMENT.md for the EEGO A4, which has no confirm
+#                  key)
 #   [port]         web-server port (default 8080); must be free
 #
 # Environment variables (all optional):

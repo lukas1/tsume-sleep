@@ -37,7 +37,9 @@ up a change.
    ```
 
 5. Contract validation — builds a verification ZIP of exactly the manifest
-   `files` allowlist and byte-verifies every member. This is what CI runs:
+   `files` allowlist and byte-verifies every member; also enforces the Plugin
+   Hub `DETAILS.md` size limits (16 KiB source / 24 KiB rendered HTML, with a
+   2 KiB editorial-target warning). This is what CI runs:
 
    ```sh
    node tools/validate_plugin.mjs --zip dist/tsume-sleep-verify.zip

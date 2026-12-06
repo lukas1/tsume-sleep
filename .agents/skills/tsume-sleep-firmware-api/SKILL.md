@@ -6,7 +6,7 @@ description: "Reference for the CrossPoint firmware web API quirks the tsume-sle
 # CrossPoint firmware API quirks (tsume-sleep)
 
 All paths are relative to the repository root. Details in
-`tsume-sleep.crosspoint-plugin/DETAILS.md`.
+`docs/DEVELOPMENT.md`.
 
 - `/api/settings` always answers with a JSON **array** of `{key, value, …}`
   descriptors, never a flat object. `sleepScreen` = 2 means Custom. Read it via

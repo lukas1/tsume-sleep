@@ -9,7 +9,9 @@ it is the repository root.
 
 - `git status --short`, `git log --oneline -3`, `git tag -l`
 - Check the manifest version: `python3 -c "import json; print(json.load(open('tsume-sleep.crosspoint-plugin/manifest.json'))['version'])"`
-- Read `README.md` and the plugin's `README.md`/`DETAILS.md` when the task touches docs or behavior.
+- Read `README.md` and the plugin's `README.md` when the task touches docs or
+  user-facing behavior; read `docs/DEVELOPMENT.md` for technical tasks
+  (architecture, firmware API, data pipeline, simulator testing).
 
 ## Environment
 
@@ -45,8 +47,8 @@ skill for the full battery.
 `tsume-sleep.crosspoint-plugin/` is the **only** installable payload.
 `manifest.json`'s `files` array is the allowlist — every entry must exist, and
 nothing outside the payload may be referenced by it. Dev files (`test/`,
-`tools/`, `.agents/`, `assets/`, `.github/`, `dist/`) live outside the payload
-and never ship. Do not put skills, docs or tooling inside the payload.
+`tools/`, `.agents/`, `assets/`, `docs/`, `.github/`, `dist/`) live outside
+the payload and never ship. Do not put skills, docs or tooling inside the payload.
 
 ## Conventions
 
@@ -54,10 +56,15 @@ and never ship. Do not put skills, docs or tooling inside the payload.
   installed users should receive gets a new version, a new tag and a new release.
 - Tags are immutable; never reuse or rewrite one. Releases are non-draft,
   non-prerelease, with no assets (the Hub pins the payload to the tag).
-- Docs follow one normative owner per fact: the plugin `README.md` and
-  `DETAILS.md` (payload) are canonical, the root `README.md` links to them,
-  skills carry procedures — see `tsume-sleep-docs-sync`. Machine-checked with
-  `node tools/check_docs.mjs` (release tag vs manifest, links, screen tables).
+- Docs follow one normative owner per fact: the payload `README.md` is
+  canonical for user-facing behavior, `docs/DEVELOPMENT.md` (repo-only)
+  canonical for technical detail, and the payload `DETAILS.md` is the short
+  on-device Plugin Hub description (keep it ≤ 2 KiB — the Hub skips plugins
+  whose `DETAILS.md` exceeds 16 KiB, and renders it to ≤ 24 KiB of HTML);
+  the root `README.md` links to them, skills carry procedures — see
+  `tsume-sleep-docs-sync`. Machine-checked with
+  `node tools/check_docs.mjs` (release tag vs manifest, links, screen tables)
+  and `node tools/validate_plugin.mjs` (contract + details size limits).
 - Commits: one logical change per commit, why-first message with test evidence
   (see `tsume-sleep-commit`). Push only when explicitly asked.
 - Review loop: after making any tracked-file change (code, CI, docs, skills,
@@ -82,6 +89,6 @@ Repo-local skills live in `.agents/skills/` (loaded at session start):
 - `tsume-sleep-release` — version bump, tag, GitHub release
 - `tsume-sleep-commit` — structured commits
 - `tsume-sleep-visual-check` — headless rendering check (sources env.local.sh)
-- `tsume-sleep-docs-sync` — README/DETAILS consistency
+- `tsume-sleep-docs-sync` — README/DEVELOPMENT/DETAILS consistency
 - `tsume-sleep-firmware-api` — firmware web API quirks reference
 - `tsume-sleep-solutions-format` — .solutions format + custom pack import

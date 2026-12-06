@@ -52,8 +52,9 @@
   const DEFAULT_SCREEN = '480x800';
 
   // Device string -> screen key, mirroring the "Screen sizes" table in
-  // DETAILS.md (the exact /api/status device strings). Keys are lowercase;
-  // matching is case-insensitive. Update this table and DETAILS.md together.
+  // docs/DEVELOPMENT.md (the exact /api/status device strings). Keys are
+  // lowercase; matching is case-insensitive. Update this table and the
+  // developer reference together (check_docs.mjs machine-checks both).
   // Unknown or empty devices fall back to DEFAULT_SCREEN.
   const DEVICE_SCREEN = {
     'x4': '480x800',

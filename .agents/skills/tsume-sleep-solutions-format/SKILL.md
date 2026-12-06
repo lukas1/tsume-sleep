@@ -12,7 +12,7 @@ single source of truth). Read it before converting anything; do not restate
 or fork it here:
 
 - `tsume-sleep.crosspoint-plugin/README.md` — section *Data files*
-- `tsume-sleep.crosspoint-plugin/DETAILS.md` — section *Data format*
+- `docs/DEVELOPMENT.md` — section *Data format*
 
 ## Task notes (implementation quirks, not spec)
 

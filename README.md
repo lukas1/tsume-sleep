@@ -18,9 +18,12 @@ turn the device over to read it.
 
 - Plugin: [`tsume-sleep.crosspoint-plugin/`](tsume-sleep.crosspoint-plugin/) —
   pure JS + JSON + data files, no build step.
-- Docs: [`README.md`](tsume-sleep.crosspoint-plugin/README.md) (usage) and
-  [`DETAILS.md`](tsume-sleep.crosspoint-plugin/DETAILS.md) (how it works,
-  simulator testing).
+- Docs: [`tsume-sleep.crosspoint-plugin/README.md`](tsume-sleep.crosspoint-plugin/README.md)
+  (user manual, ships with the plugin) and
+  [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) (developer reference: how it
+  works, simulator testing). The payload's
+  [`DETAILS.md`](tsume-sleep.crosspoint-plugin/DETAILS.md) is the short
+  on-device description shown in the Plugin Hub.
 - Tests: `node test/test.js`; visual preview: `test/preview.html`.
 - Docs consistency: `node tools/check_docs.mjs` (release tag vs manifest,
   links/anchors, screen tables vs code; CI enforces this on every push).
@@ -41,7 +44,7 @@ allowlist, dev files outside the payload.
 
 - **Repo topic:** the public GitHub repository carries the topic
   `crosspoint-plugin` (preferred discovery mechanism).
-- **Release:** a non-draft, non-prerelease GitHub Release at tag `v0.5.1`,
+- **Release:** a non-draft, non-prerelease GitHub Release at tag `v0.5.2`,
   matching the manifest version. No release assets are attached — the Hub
   pins the payload files to the immutable release tag and generates the
   distribution catalog itself.
@@ -74,7 +77,7 @@ them from the page and mix them freely with the bundled samples.
 The normative specification of the `.solutions` format and the import limits
 (256 KB local-upload cap, any-size URL import) lives in the
 [plugin README — Data files](tsume-sleep.crosspoint-plugin/README.md#data-files),
-with the data pipeline in [`DETAILS.md`](tsume-sleep.crosspoint-plugin/DETAILS.md);
+with the data pipeline in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#data-format);
 this README deliberately does not restate it.
 
 **Have a collection in another form** — a PDF problem book, a web page, a

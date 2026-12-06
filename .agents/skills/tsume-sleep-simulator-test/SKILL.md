@@ -43,13 +43,13 @@ Available envs: `simulator` (X4, 480x800), `simulator_x3` (X3, 528x792),
 ## Notes
 
 - The EEGO A4 has no physical confirm key — pass the TAP-based input script
-  (see the input-script notes in `tsume-sleep.crosspoint-plugin/DETAILS.md`).
+  (see the input-script notes in `docs/DEVELOPMENT.md`).
 - The port must be free; the script refuses to start otherwise. Kill the other
   simulator or pass a different port.
 - To verify the sleep screen itself (not just the pack), drive
   `crosspoint-simulator/tools/run_plugin.py` directly with
   `…;1200:SLEEP;2600:SHOT:/tmp/sleep.bmp;…` after the hotspot wait — see
-  `DETAILS.md`.
+  `docs/DEVELOPMENT.md`.
 - `sim-test.sh` keeps scratch in a `mktemp -d` folder and removes it on exit.
 
 ## What "verified" means

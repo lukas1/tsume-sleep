@@ -111,8 +111,10 @@ its share is proportional to its size. Add them from the plugin page:
 spreadsheet, KIF or some other move notation? The fastest route is to give
 an AI agent the link to this repository —
 <https://github.com/lukas1/tsume-sleep> — and ask it to convert your
-collection into the format below; the specification is complete in this
-section and in `DETAILS.md`.
+collection into the format below; this section is the complete user-facing
+specification (the technical data pipeline is described in the repository's
+developer reference,
+<https://github.com/lukas1/tsume-sleep/blob/main/docs/DEVELOPMENT.md>).
 
 Format (one problem per line, `";"`-separated, quoted):
 
@@ -167,28 +169,8 @@ The plugin registers two actions for the CrossPoint job queue
 The problem dataset was originally published by Motohiro Isozaki (yaneurao):
 <https://yaneuraou.yaneu.com/2020-12-25/christmas-present/>
 
-## Development
+## For contributors
 
-- Machine-local settings: copy `env.local.sh.example` to `env.local.sh` (gitignored),
-  fill in this machine's paths, and `source env.local.sh` before running the
-  simulator tooling — see the file's header for details.
-- `node test/test.js` — SFEN/PSN parsing, sampling, BMP encoder, screen
-  mapping, sleep-folder planning/execution (ops replayed against a fake
-  device that mirrors the firmware endpoints), and a headless render smoke
-  test.
-- Serve the repo (`python3 -m http.server`), open `test/preview.html` for the
-  exact pages the plugin writes, at every supported size, with and without
-  the device flipped.
-- `test/cdp-plugin.mjs <base-url> <plugin> <out-prefix>` — drives the real
-  plugin page in headless Chrome over CDP: loads `/plugins`, screenshots it,
-  clicks **Generate pack**, waits for the status line. Used for the
-  simulator runs below. Chrome is resolved via `$CHROME_BIN`, then `PATH`,
-  then platform defaults; the debug port is auto-picked (`$CDP_PORT` to
-  force one) and the profile is a temporary folder.
-- `test/sim-test.sh <env> <device> <w,h> [confirm-key] [port]` — build + run
-  the simulator, generate a pack through the browser, verify every file's
-  dimensions. Run from anywhere; it finds the firmware/simulator checkouts
-  next to this repo (or via `CROSSPOINT_FIRMWARE_DIR` /
-  `CROSSPOINT_SIMULATOR_DIR`) and the `pio` executable (or `$PIO`). See the
-  script's header comment for all options.
-- See `DETAILS.md` for the rendering and data pipeline.
+Development setup, the simulator testing workflow, the technical architecture
+and the data pipeline are documented in the repository's developer reference:
+<https://github.com/lukas1/tsume-sleep/blob/main/docs/DEVELOPMENT.md>.
